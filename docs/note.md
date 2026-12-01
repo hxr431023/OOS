@@ -7,7 +7,7 @@
 > 1. 完全基于 `os.md` 内核对象‑条目模型；便签及文档为**系统唯一自带的文档格式编辑器与便签应用**，运行于 Ring3，类似 Windows 记事本 + 便签。
 > 2. Ring1/Ring2 闲置；文档读写受 `acl.md` 权限管控。
 > 3. **条目不在此文档硬编码**：便签及文档对外条目的集合、命名、权限由 `note.api` 契约文件声明，经 `.api` 桥接层加载；本文档只定义便签及文档的行为语义，契约全文见第 7 节。
-> 4. 对应目录树 `/system/SystemApps/note/`：便签与文档编辑器主程序、便签组件、文档编辑器、文档格式库、配置。
+> 4. 对应目录树 `/system/apps/note/`：便签与文档编辑器主程序、便签组件、文档编辑器、文档格式库、配置。
 > 5. 依赖：`os.md`、`acl.md`、`fs.md`、`process.md`、`ui.md`、`filemgr.md`、`media.md`、`log.md`、`.api.md`。
 
 ## 术语
@@ -21,7 +21,7 @@
 
 ## 1 定位与功能
 
-便签及文档为**系统唯一自带**的文档编辑与便签应用（`/system/SystemApps/note/`），承担：
+便签及文档为**系统唯一自带**的文档编辑与便签应用（`/system/apps/note/`），承担：
 
 1. **便签**：创建多张桌面便签，快捷记录，可贴在桌面常驻（类似 Windows 便签）。
 2. **文档编辑**：打开、编辑、保存文本及文档格式（纯文本 / 富文本），类似 Windows 记事本。
@@ -72,8 +72,8 @@
 version = 1.0
 # 绑定目标子系统标识
 target = note.sticky
-env = python
-exec = /system/SystemApps/note/note_app
+env = native
+exec = /system/apps/note/note_app
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
 min_os_version = 1.0
@@ -89,11 +89,11 @@ object /system/api/note/sticky note_sticky
 note_sticky: note_list { } /internal/sticky/list
 note_sticky: note_count { } /internal/sticky/count
 
-# ---- 可写控制条目：转换代码为Python，实现自动化控制 ----
-note_sticky: create { return self.create(title) } /internal/sticky/create
-note_sticky: delete { return self.delete(note_id) } /internal/sticky/delete
-note_sticky: set_text { return self.set_text(note_id, text) } /internal/sticky/set_text
-note_sticky: pin { return self.pin(note_id, on) } /internal/sticky/pin
+# ---- 可写控制条目：转换 DLLO 实现自动化控制 ----
+note_sticky: create { /system/userland/runtime_libs/api/note_sticky_conv.dllo!create } /internal/sticky/create
+note_sticky: delete { /system/userland/runtime_libs/api/note_sticky_conv.dllo!delete } /internal/sticky/delete
+note_sticky: set_text { /system/userland/runtime_libs/api/note_sticky_conv.dllo!set_text } /internal/sticky/set_text
+note_sticky: pin { /system/userland/runtime_libs/api/note_sticky_conv.dllo!pin } /internal/sticky/pin
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:
@@ -116,8 +116,8 @@ ACL_OVERRIDE:
 version = 1.0
 # 绑定目标子系统标识
 target = note.doc
-env = python
-exec = /system/SystemApps/note/note_app
+env = native
+exec = /system/apps/note/note_app
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
 min_os_version = 1.0
@@ -133,11 +133,11 @@ object /system/api/note/doc note_doc
 note_doc: open_file { } /internal/doc/file
 note_doc: status { } /internal/doc/state
 
-# ---- 可写控制条目：转换代码为Python，实现自动化控制 ----
-note_doc: open { return self.open(path) } /internal/doc/open
-note_doc: save { return self.save(path) } /internal/doc/save
-note_doc: undo { return self.undo() } /internal/doc/undo
-note_doc: find_replace { return self.find_replace(find, rep) } /internal/doc/find_replace
+# ---- 可写控制条目：转换 DLLO 实现自动化控制 ----
+note_doc: open { /system/userland/runtime_libs/api/note_doc_conv.dllo!open } /internal/doc/open
+note_doc: save { /system/userland/runtime_libs/api/note_doc_conv.dllo!save } /internal/doc/save
+note_doc: undo { /system/userland/runtime_libs/api/note_doc_conv.dllo!undo } /internal/doc/undo
+note_doc: find_replace { /system/userland/runtime_libs/api/note_doc_conv.dllo!find_replace } /internal/doc/find_replace
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:

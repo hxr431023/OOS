@@ -125,7 +125,7 @@ PCB 由内核对象管理器统一维护，进程退出时按第 7 节流程回�
 version = 1.0
 # 绑定目标子系统标识
 target = process
-env = python
+env = native
 exec = /system/kernel/core
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -138,7 +138,7 @@ global_limit = 1000次/秒
 # ---- 申请对外对象：object <对象目录> <对象名称>，空格分隔 ----
 object /system/api/process process
 
-# ---- 只读条目：<对象>: <条目名> { 转换代码 } <内部目录> ----
+# ---- 只读条目：<对象>: <条目名> { <DLLO 路径>!<导出符号> } <内部目录> ----
 # 无转换逻辑的条目使用空大括号 {}，直接透传内部数据
 process: pid { } /internal/proc/pid
 process: ppid { } /internal/proc/ppid
@@ -146,18 +146,18 @@ process: name { } /internal/proc/name
 process: state { } /internal/proc/state
 process: proc_type { } /internal/proc/type
 process: proc_class { } /internal/proc/class
-process: thread_count { return len(self.threads) } /internal/proc/thread_count
+process: thread_count { /system/userland/runtime_libs/api/process_conv.dllo!thread_count } /internal/proc/thread_count
 process: stat.runtime_ms { } /internal/proc/stat/runtime
 process: stat.exit_code { } /internal/proc/stat/exit_code
 process: console { } /internal/proc/console
 
-# ---- 可写控制条目：转换代码为Python，实现参数校验与内部指令下发 ----
-process: kill { self.terminate(pid) } /internal/proc/ctl/kill
-process: suspend { self.suspend(pid) } /internal/proc/ctl/suspend
-process: resume { self.resume(pid) } /internal/proc/ctl/resume
-process: set_class { self.set_class(pid, class) } /internal/proc/ctl/set_class
-process: console_write { self.console_write(pid, text) } /internal/proc/ctl/console_write
-process: console_attach { self.console_attach(pid, target) } /internal/proc/ctl/console_attach
+# ---- 可写控制条目：转换 DLLO 实现参数校验与内部指令下发 ----
+process: kill { /system/userland/runtime_libs/api/process_conv.dllo!kill } /internal/proc/ctl/kill
+process: suspend { /system/userland/runtime_libs/api/process_conv.dllo!suspend } /internal/proc/ctl/suspend
+process: resume { /system/userland/runtime_libs/api/process_conv.dllo!resume } /internal/proc/ctl/resume
+process: set_class { /system/userland/runtime_libs/api/process_conv.dllo!set_class } /internal/proc/ctl/set_class
+process: console_write { /system/userland/runtime_libs/api/process_conv.dllo!console_write } /internal/proc/ctl/console_write
+process: console_attach { /system/userland/runtime_libs/api/process_conv.dllo!console_attach } /internal/proc/ctl/console_attach
 
 # ---- 对外可监听标准事件（保持原规范） ----
 EVENT:
@@ -188,7 +188,7 @@ ACL_OVERRIDE:
 2. `kill`、`suspend`、`resume`、`set_class` 等控制接口仅授权 `core_system` 分类进程调用。
 3. 事件仅封装契约声明的标准参数，内部私有字段、调试字段全部剥离（`.api.md` 第 5.3 节）。
 4. 主版本变更代表接口不兼容；内部私有路径可任意重构，只要版本号不变，外部无感知。
-5. 条目的转换代码以 Python 编写：无转换逻辑用空大括号 `{}`；有校验/转换/指令下发逻辑则写入大括号内。
+5. 条目的转换绑定以原生 DLLO 导出符号实现：无转换逻辑用空大括号 `{}`；有校验 / 转换 / 指令下发逻辑则写为 `{ <DLLO 路径>!<导出符号> }`。
 6. console / console_write / console_attach：进程文字输出控制台；图形模式下写入字符渲染到该进程窗口（第 8 节）。
 
 ## 10 与各子系统对接
@@ -211,6 +211,7 @@ ACL_OVERRIDE:
 16. **tpmeo.md**：临时文件对象（.tpmeo）生命周期经 tpmeo.md 规范。
 17. **procmon.md**：进程资源监视器以只读快照对象展示进程与资源占用，结束进程经 ACL 校验。
 18. **account.md**：进程令牌来源与账户角色、派生继承、提权不继承、服务按运行身份取令牌（account.md）。
+19. **sandbox.md**：进程创建即建立隔离域，销毁即回收；`PROC_TYPE_NORMAL` / `PROC_TYPE_SERVICE` 决定沙盒等级，跨进程访问仅限 IPC、procmon 表层数据与契约接口。
 
 ## 11 设计取舍
 

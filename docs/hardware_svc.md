@@ -15,7 +15,7 @@ PCIe设备的BAR资源给出一段**物理地址区间**，读写该物理地址
 
 1. 本系统的驱动分两类：**性能收益大且出错率低**的硬件功能放内核扩展文件（`kernel.md`），其余一律为**用户态服务**。所有第三方硬件服务为 Ring3 用户进程，PCB 标记为 `PROC_TYPE_SERVICE`；普通应用默认为 `PROC_TYPE_NORMAL`，无硬件独占能力。
 2. 服务禁止直接执行`in/out`指令，禁止直接使用MMIO物理地址；MMIO物理页由内核有条件映射进服务页表，服务仅使用映射后的虚拟MMIO地址。
-3. 服务崩溃仅终止自身进程；内核自动完成全套资源回收，不会整机蓝屏/panic。
+3. 服务崩溃仅终止自身进程；内核自动完成全套资源回收，不会整机黑屏/panic。
 4. 服务注册、硬件绑定、条目增删、DMA、中断等待，**全部复用内核对象‑条目模型以及ACL权限，不引入独立自定义API/系统调用**。
 5. **本规范实体统一称为用户态第三方服务**：注册流程（第 2 节 `/object/service_mgr`）、硬件独占绑定、中断与 DMA、崩溃自动回收、虚拟设备等机制见各节。
 
@@ -102,7 +102,7 @@ PCIe设备的BAR资源给出一段**物理地址区间**，读写该物理地址
 version = 1.0
 # 绑定目标子系统标识
 target = service
-env = python
+env = native
 exec = /system/devmgr/manager
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -122,12 +122,12 @@ service: state { } /internal/service/state
 service: bound_device { } /internal/service/bound
 service: supported_devices { } /internal/service/supported
 
-# ---- 可写控制条目：转换代码为Python，实现自动化控制 ----
-service: register { return self.register(name) } /internal/service/register
-service: unregister { return self.unregister() } /internal/service/unregister
-service: bind_device { return self.bind(dev_id) } /internal/service/bind
-service: unbind_device { return self.unbind(dev_id) } /internal/service/unbind
-service: reset_device { return self.reset(dev_id) } /internal/service/reset
+# ---- 可写控制条目：转换 DLLO 实现自动化控制 ----
+service: register { /system/userland/runtime_libs/api/service_conv.dllo!register } /internal/service/register
+service: unregister { /system/userland/runtime_libs/api/service_conv.dllo!unregister } /internal/service/unregister
+service: bind_device { /system/userland/runtime_libs/api/service_conv.dllo!bind_device } /internal/service/bind
+service: unbind_device { /system/userland/runtime_libs/api/service_conv.dllo!unbind_device } /internal/service/unbind
+service: reset_device { /system/userland/runtime_libs/api/service_conv.dllo!reset_device } /internal/service/reset
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:

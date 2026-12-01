@@ -17,7 +17,7 @@
 | 待机（Suspend） | 低功耗状态，内存保持供电，系统状态驻留内存，恢复快 |
 | 休眠（Hibernate） | 系统状态写入磁盘镜像后断电，恢复时从镜像加载 |
 | 唤醒源 | 允许唤醒系统的设备/事件白名单 |
-| 休眠镜像 | 休眠时保存的系统内存快照，位于 `/system/suspend/data` |
+| 休眠镜像 | 休眠时保存的系统内存快照，位于 `/system/suspend/data`，以 `.cres` 容器落盘 |
 | 电源策略 | 全局电源策略：性能/平衡/节能，联动 `cpu.md` 调度策略 |
 
 ## 1 定位与职责
@@ -51,7 +51,7 @@
 ## 4 休眠流程
 
 1. 调用方向 `sleep` 条目写入休眠请求。
-2. 系统创建休眠镜像：将内存状态与进程转存写入 `/system/suspend/data`（`hibernate_tools` 校验、压缩）。
+2. 系统创建休眠镜像：将内存状态与进程转存写入 `/system/suspend/data`（`hibernate_tools` 校验、压缩）；`procmon` 的 `memory/`、`cpu/` 只保存休眠前后的监控采样摘要，不复制完整镜像（`procmon.md` 第 8 节）。
 3. 断电；恢复时引导加载休眠镜像，恢复系统状态。
 4. 镜像损坏：`hibernate_tools` 检测并提示，系统按正常冷启动。
 5. 写入审计日志（休眠/恢复时间、结果）。
@@ -91,7 +91,7 @@
 version = 1.0
 # 绑定目标子系统标识
 target = power
-env = python
+env = native
 exec = /system/suspend/suspend_daemon
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -107,16 +107,10 @@ object /system/api/power power
 # ---- 只读条目：无转换逻辑使用空大括号 {}，直接透传内部数据 ----
 power: state { } /internal/power/state
 
-# ---- 可写控制条目：转换代码为Python，实现电源操作 ----
-power: sleep {
-    if mode not in ("suspend", "hibernate"):
-        raise ValueError("非法电源模式")
-    self.sleep(mode)
-} /internal/power/sleep
-power: wakeup {
-    self.set_wakeup_sources(sources)
-} /internal/power/wakeup
-power: set_policy { self.set_policy(policy) } /internal/power/policy
+# ---- 可写控制条目：转换 DLLO 实现电源操作 ----
+power: sleep { /system/userland/runtime_libs/api/power_conv.dllo!sleep } /internal/power/sleep
+power: wakeup { /system/userland/runtime_libs/api/power_conv.dllo!wakeup } /internal/power/wakeup
+power: set_policy { /system/userland/runtime_libs/api/power_conv.dllo!set_policy } /internal/power/policy
 
 # ---- 对外可监听标准事件（保持原规范） ----
 EVENT:
@@ -138,7 +132,7 @@ ACL_OVERRIDE:
 契约要点：
 
 1. 外部程序仅能访问 `/system/api/power` 标准虚拟对象，禁止直连电源管理对象内部条目。
-2. `sleep` 接口经 Python 转换代码校验电源模式（suspend/hibernate），非法拒绝。
+2. `sleep` 接口经转换 DLLO校验电源模式（suspend/hibernate），非法拒绝。
 3. 事件仅封装契约声明的标准参数；休眠/唤醒/电量告警事件供系统管理监听。
 4. 主版本变更代表接口不兼容；内部实现可任意重构，只要版本号不变，外部无感知。
 

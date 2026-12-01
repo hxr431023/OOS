@@ -121,7 +121,7 @@ ACL 对外接口统一由以下契约文件声明，文件存放于 `/system/api
 version = 1.0
 # 绑定目标子系统标识
 target = acl
-env = python
+env = native
 exec = /system/kernel/core
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -138,19 +138,11 @@ object /system/api/acl acl
 acl: object_acl { } /internal/acl/object_acl
 acl: entry_acl { } /internal/acl/entry_acl
 
-# ---- 可写控制条目：转换代码为Python，实现 ACL 查询与修改 ----
-acl: get_object_acl {
-    return self.get_object_acl(path)
-} /internal/acl/object_acl_get
-acl: get_entry_acl {
-    return self.get_entry_acl(path, entry)
-} /internal/acl/entry_acl_get
-acl: set_object_acl {
-    return self.set_object_acl(path, acl)
-} /internal/acl/object_acl_set
-acl: set_entry_acl {
-    return self.set_entry_acl(path, entry, acl)
-} /internal/acl/entry_acl_set
+# ---- 可写控制条目：转换 DLLO 实现 ACL 查询与修改 ----
+acl: get_object_acl { /system/userland/runtime_libs/api/acl_conv.dllo!get_object_acl } /internal/acl/object_acl_get
+acl: get_entry_acl { /system/userland/runtime_libs/api/acl_conv.dllo!get_entry_acl } /internal/acl/entry_acl_get
+acl: set_object_acl { /system/userland/runtime_libs/api/acl_conv.dllo!set_object_acl } /internal/acl/object_acl_set
+acl: set_entry_acl { /system/userland/runtime_libs/api/acl_conv.dllo!set_entry_acl } /internal/acl/entry_acl_set
 
 # ---- 对外可监听标准事件（保持原规范） ----
 EVENT:

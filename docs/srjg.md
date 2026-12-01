@@ -26,8 +26,8 @@
 version = 1.0
 # 绑定目标子系统标识
 target = srjg
-env = python
-exec = /system/SystemApps
+env = native
+exec = /system/apps
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
 min_os_version = 1.0
@@ -43,13 +43,9 @@ object /system/api/srjg srjg
 srjg: langs { } /internal/srjg/langs
 srjg: toolchain { } /internal/srjg/toolchain
 
-# ---- 可写控制条目：转换代码为Python，实现语言查询与登记 ----
-srjg: select {
-    return self.select(task)
-} /internal/srjg/select
-srjg: register_lang {
-    return self.register_lang(lang, role)
-} /internal/srjg/register
+# ---- 可写控制条目：转换 DLLO 实现语言查询与登记 ----
+srjg: select { /system/userland/runtime_libs/api/srjg_conv.dllo!select } /internal/srjg/select
+srjg: register_lang { /system/userland/runtime_libs/api/srjg_conv.dllo!register_lang } /internal/srjg/register
 
 # ---- 对外可监听标准事件（保持原规范） ----
 EVENT:

@@ -7,7 +7,7 @@
 > 1. 完全基于 `os.md` 内核对象‑条目模型；录音与音乐为**系统唯一与麦克风相关的应用**，运行于 Ring3，功能：录音 + 播放音乐 + 音乐编辑 + 语音识别（集成 1.5B 本地模型）+ 音乐解码库。
 > 2. Ring1/Ring2 闲置；麦克风访问受 `acl.md` 权限管控；录音内容涉隐私，访问经 `security.md` 授权与审计。
 > 3. **条目不在此文档硬编码**：录音与音乐对外条目的集合、命名、权限由 `rec.api` 契约文件声明，经 `.api` 桥接层加载；本文档只定义录音与音乐的行为语义，契约全文见第 8 节。
-> 4. 对应目录树 `/system/SystemApps/rec/`：应用主程序、音乐播放器、音乐编辑器、语音识别引擎与模型、音乐解码库、配置。
+> 4. 对应目录树 `/system/apps/rec/`：应用主程序、音乐播放器、音乐编辑器、语音识别引擎与模型、音乐解码库、配置。
 > 5. 麦克风为硬件 IO 流对象，经 `hardware_svc.md` / `external_dev.md` 接入；音频采集/播放复用 `audio.md`。
 > 6. 依赖：`os.md`、`acl.md`、`fs.md`、`process.md`、`audio.md`、`hardware_svc.md`、`external_dev.md`、`media.md`、`security.md`、`log.md`、`.api.md`。
 
@@ -18,13 +18,13 @@
 | 录音与音乐 | 系统唯一与麦克风相关的应用：录音、播放音乐、音乐编辑、语音识别 |
 | 音乐播放器 | 播放本地音乐文件的组件 |
 | 音乐编辑器 | 音乐编辑：裁剪、拼接、音量、混音等 |
-| 音乐解码库 | 解码常见音频格式（MP3 / FLAC / WAV / AAC / OGG 等），位于 `/system/SystemApps/rec/codecs` |
+| 音乐解码库 | 解码常见音频格式（MP3 / FLAC / WAV / AAC / OGG 等），位于 `/system/apps/rec/codecs` |
 | 语音识别（ASR） | 将音频转为文字；使用 1.5B 参数本地模型 |
 | 麦克风对象 | 麦克风硬件 IO 流对象，仅供本应用访问 |
 
 ## 1 定位与功能
 
-录音与音乐为**系统唯一能使用麦克风的应用**（`/system/SystemApps/rec/rec_app`），承担：
+录音与音乐为**系统唯一能使用麦克风的应用**（`/system/apps/rec/rec_app`），承担：
 
 1. **录音**：经麦克风硬件对象采集音频，保存为音频文件。
 2. **播放音乐**：播放本地音乐文件（解码复用音乐解码库）。
@@ -53,7 +53,7 @@
 
 ## 5 音乐解码库
 
-1. 音乐解码库存放于**系统目录** `/system/SystemApps/rec/codecs`（本应用目录下）。
+1. 音乐解码库存放于**系统目录** `/system/apps/rec/codecs`（本应用目录下）。
 2. 解码库为录音与音乐的**关联组件**：本应用**卸载时连同音乐解码库一起卸载**（所有应用一致：应用卸载连同其关联库/组件一起卸载，见 `pkg.md`）。
 3. 解码库只读使用，校验哈希防篡改（`security.md`）。
 
@@ -87,8 +87,8 @@
 version = 1.0
 # 绑定目标子系统标识
 target = rec.app
-env = python
-exec = /system/SystemApps/rec/rec_app
+env = native
+exec = /system/apps/rec/rec_app
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
 min_os_version = 1.0
@@ -105,10 +105,10 @@ rec_app: state { } /internal/rec/state
 rec_app: current_file { } /internal/rec/file
 rec_app: record_seconds { } /internal/rec/seconds
 
-# ---- 可写控制条目：转换代码为Python，实现自动化控制 ----
-rec_app: record_start { return self.record_start() } /internal/rec/start
-rec_app: record_stop { return self.record_stop() } /internal/rec/stop
-rec_app: save { return self.save(path) } /internal/rec/save
+# ---- 可写控制条目：转换 DLLO 实现自动化控制 ----
+rec_app: record_start { /system/userland/runtime_libs/api/rec_app_conv.dllo!record_start } /internal/rec/start
+rec_app: record_stop { /system/userland/runtime_libs/api/rec_app_conv.dllo!record_stop } /internal/rec/stop
+rec_app: save { /system/userland/runtime_libs/api/rec_app_conv.dllo!save } /internal/rec/save
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:
@@ -132,8 +132,8 @@ ACL_OVERRIDE:
 version = 1.0
 # 绑定目标子系统标识
 target = rec.music
-env = python
-exec = /system/SystemApps/rec/rec_app
+env = native
+exec = /system/apps/rec/rec_app
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
 min_os_version = 1.0
@@ -150,15 +150,15 @@ rec_music: current_file { } /internal/music/file
 rec_music: play_state { } /internal/music/state
 rec_music: position { } /internal/music/position
 
-# ---- 可写控制条目：转换代码为Python，实现自动化控制 ----
-rec_music: open { return self.open(path) } /internal/music/open
-rec_music: play { return self.play() } /internal/music/play
-rec_music: pause { return self.pause() } /internal/music/pause
-rec_music: stop { return self.stop() } /internal/music/stop
-rec_music: seek { return self.seek(pos) } /internal/music/seek
-rec_music: edit_crop { return self.edit_crop(start, end) } /internal/music/crop
-rec_music: edit_volume { return self.edit_volume(vol) } /internal/music/volume
-rec_music: edit_concat { return self.edit_concat(paths) } /internal/music/concat
+# ---- 可写控制条目：转换 DLLO 实现自动化控制 ----
+rec_music: open { /system/userland/runtime_libs/api/rec_music_conv.dllo!open } /internal/music/open
+rec_music: play { /system/userland/runtime_libs/api/rec_music_conv.dllo!play } /internal/music/play
+rec_music: pause { /system/userland/runtime_libs/api/rec_music_conv.dllo!pause } /internal/music/pause
+rec_music: stop { /system/userland/runtime_libs/api/rec_music_conv.dllo!stop } /internal/music/stop
+rec_music: seek { /system/userland/runtime_libs/api/rec_music_conv.dllo!seek } /internal/music/seek
+rec_music: edit_crop { /system/userland/runtime_libs/api/rec_music_conv.dllo!edit_crop } /internal/music/crop
+rec_music: edit_volume { /system/userland/runtime_libs/api/rec_music_conv.dllo!edit_volume } /internal/music/volume
+rec_music: edit_concat { /system/userland/runtime_libs/api/rec_music_conv.dllo!edit_concat } /internal/music/concat
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:
@@ -182,8 +182,8 @@ ACL_OVERRIDE:
 version = 1.0
 # 绑定目标子系统标识
 target = rec.asr
-env = python
-exec = /system/SystemApps/rec/rec_app
+env = native
+exec = /system/apps/rec/rec_app
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
 min_os_version = 1.0
@@ -199,9 +199,9 @@ object /system/api/rec/asr rec_asr
 rec_asr: model_state { } /internal/asr/model
 rec_asr: last_result { } /internal/asr/result
 
-# ---- 可写控制条目：转换代码为Python，实现自动化控制 ----
-rec_asr: recognize_file { return self.recognize_file(path) } /internal/asr/file
-rec_asr: recognize_stream { return self.recognize_stream() } /internal/asr/stream
+# ---- 可写控制条目：转换 DLLO 实现自动化控制 ----
+rec_asr: recognize_file { /system/userland/runtime_libs/api/rec_asr_conv.dllo!recognize_file } /internal/asr/file
+rec_asr: recognize_stream { /system/userland/runtime_libs/api/rec_asr_conv.dllo!recognize_stream } /internal/asr/stream
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:
@@ -228,7 +228,7 @@ ACL_OVERRIDE:
 
 1. 麦克风对象 ACL 独占授权本应用，杜绝后台偷录。
 2. 1.5B 语音识别模型本地离线推理，无需联网，隐私可控。
-3. 音乐解码库位于 `/system/SystemApps/rec/codecs`，随应用卸载一并卸载（应用卸载连同关联库/组件，所有应用一致，见 `pkg.md`）。
+3. 音乐解码库位于 `/system/apps/rec/codecs`，随应用卸载一并卸载（应用卸载连同关联库/组件，所有应用一致，见 `pkg.md`）。
 4. 麦克风启用可见状态指示 + 审计，录音全程可追踪。
 5. **系统核心应用**：独占麦克风权限，**不可卸载**（卸载会连带卸载相关权限与组件致系统损坏，见 `pkg.md`）。
 6. **卸载连带影响**：本应用拥有**独特的 API、独特的能力、独特的库、独特的程序与能力**；若被卸载，将**连带卸载**其关联的 API 契约、库与组件（不止一个）。其它应用可能**依赖本应用的 API**——刚卸载一个，依赖它的下一个应用随即用不了。因此应用间因 API 依赖相互锁定，系统自带应用**不可卸载**（见 `pkg.md`）。

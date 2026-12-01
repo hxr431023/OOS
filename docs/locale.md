@@ -69,7 +69,7 @@
 # locale.api 本地化对外接口契约
 version = 1.0
 target = locale
-env = python
+env = native
 exec = /system/config/locale/locale_svc
 internal_loc = map + symbol + register
 min_os_version = 1.0
@@ -84,15 +84,9 @@ locale: locale_langs { } /internal/locale/lang_list
 locale: locale_regions { } /internal/locale/region_list
 
 # ---- 可写控制条目 ----
-locale: locale_set {
-    return self.locale_set(lang, region)
-} /internal/locale/session
-locale: keymap_set {
-    return self.keymap_set(km)
-} /internal/locale/keymap
-locale: pack_install {
-    return self.pack_install(path)
-} /internal/locale/pack
+locale: locale_set { /system/userland/runtime_libs/api/locale_conv.dllo!locale_set } /internal/locale/session
+locale: keymap_set { /system/userland/runtime_libs/api/locale_conv.dllo!keymap_set } /internal/locale/keymap
+locale: pack_install { /system/userland/runtime_libs/api/locale_conv.dllo!pack_install } /internal/locale/pack
 
 # ---- 对外可监听标准事件 ----
 EVENT:

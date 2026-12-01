@@ -79,7 +79,7 @@
 version = 1.0
 # 绑定目标子系统标识
 target = objmgr
-env = python
+env = native
 exec = /system/kernel/core
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -98,16 +98,10 @@ objmgr: ref_count { } /internal/objmgr/ref_count
 objmgr: stat.object_total { } /internal/objmgr/stat/object_total
 objmgr: stat.handle_total { } /internal/objmgr/stat/handle_total
 
-# ---- 可写控制条目：转换代码为Python，实现对象管理操作 ----
-objmgr: lookup {
-    return self.lookup(path)
-} /internal/objmgr/lookup
-objmgr: create {
-    self.create(path, obj_type, acl)
-} /internal/objmgr/create
-objmgr: destroy {
-    self.destroy(path)
-} /internal/objmgr/destroy
+# ---- 可写控制条目：转换 DLLO 实现对象管理操作 ----
+objmgr: lookup { /system/userland/runtime_libs/api/objmgr_conv.dllo!lookup } /internal/objmgr/lookup
+objmgr: create { /system/userland/runtime_libs/api/objmgr_conv.dllo!create } /internal/objmgr/create
+objmgr: destroy { /system/userland/runtime_libs/api/objmgr_conv.dllo!destroy } /internal/objmgr/destroy
 
 # ---- 对外可监听标准事件（保持原规范） ----
 EVENT:

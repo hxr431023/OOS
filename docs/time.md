@@ -7,7 +7,7 @@
 > 1. 完全基于 `os.md` 内核对象‑条目模型；时间应用为**系统内置 GUI 应用**，运行于 Ring3，对应 Windows 10 任务栏左下角时钟：点击时间即打开本应用。
 > 2. 时间读取只走 `rtc.md` 与内核单调时钟；**应用不直接写硬件 RTC**，系统时间修改只经 `time_svc.service` 并需管理员授权。
 > 3. **条目不在此文档硬编码**：时间应用对外条目的集合、命名、权限由 `time.api`、`time.sync.api`、`time.timer.api` 契约文件声明，经 `.api` 桥接层加载；本文档只定义行为语义，契约全文见第 7 节。
-> 4. 对应目录树 `/system/SystemApps/time/`：`time_app`（应用主程序）、`time_svc.service`（后台校时与时间服务器服务）、`config`（时区库、地区列表、服务器、日历 / 日程 / 闹钟与计时配置）。
+> 4. 对应目录树 `/system/apps/time/`：`time_app`（应用主程序）、`time_svc.service`（后台校时与时间服务器服务）、`config`（时区库、地区列表、服务器、日历 / 日程 / 闹钟与计时配置）。
 > 5. 依赖：`os.md`、`rtc.md`、`ui.md`、`uio.md`、`net.md`、`security.md`、`log.md`、`acl.md`、`session.md`、`update.md`、`pkg.md`、`locale.md`、`audio.md`、`trigger_task.md`、`.api.md`。
 
 ## 术语
@@ -68,11 +68,75 @@
 
 ## 5 计时工具
 
-1. **秒表**：开始 / 停止 / 继续 / 复位 / 计次（lap）；显示总时长与各计次。
+1. **秒表**：开始 / 停止 / 继续 / 复位 / 计次（lap）；显示总时长与各计次。倒计时与正计时统一使用**沙漏视图**（5.1 节）。
 2. **倒计时**：设定时、分、秒后开始；支持暂停 / 继续 / 取消；到零触发提醒（通知 + 可选提示音）。
 3. **正计时**：从零向上累计，支持暂停 / 复位。
 4. **番茄计时**：设定工作时长（默认 25 分钟）、休息时长（默认 5 分钟）与轮次；阶段切换提醒，统计当日完成番茄数。
 5. 全部计时基于单调时钟；应用退出后由 `time_svc.service` 托管在跑计时，到点仍能通知，重新打开应用可恢复显示。
+
+### 5.1 沙漏计时视图
+
+沙漏视图是倒计时与正计时的统一界面：倒计时阶段沙子从上往下漏，到零后沙漏翻转，转为正计时。
+
+#### 5.1.1 结构
+
+1. 沙漏由**上、下两个容器**与中间的颈部组成；每个容器内部划分为 **4 格**，格高相等。
+2. 上、下容器的格序一致：从上到下依次为第 1–4 格。
+3. 容器轮廓、颈部与沙流为绘制元素；每一格是独立的填充单元，格间有分隔线。
+4. 窗口最小尺寸须保证 4 格清晰可辨；缩放时格高按比例重算，**不出现半格**。
+
+#### 5.1.2 倒计时的格位映射
+
+1. 总时长 `T` 平均分成 4 份，每格代表 `T/4`。
+2. **上容器显示剩余时间，下容器显示已过去时间**；两者数字均基于单调时钟，每 100 ms 刷新一次显示，不做秒级跳变。
+3. 按已过比例 `r = elapsed / T` 映射格位：
+
+| 已过比例 r | 上容器亮格 | 下容器亮格 |
+| --- | --- | --- |
+| 0 ≤ r < 25% | 4 | 0 |
+| 25% ≤ r < 50% | 3 | 1 |
+| 50% ≤ r < 75% | 2 | 2 |
+| 75% ≤ r < 100% | 1 | 3 |
+| r = 100% | 0 | 4 |
+
+4. **上格从第 1 格（顶端）开始熄灭**，模拟液面下降；**下格从第 4 格（底端）开始点亮**，模拟沙堆升高。这样视觉上沙子的"高度"与真实沙漏一致，而不是简单地整条同增同减。
+5. 数字显示：上容器显示剩余时长，下容器显示已过时长，均跟随各自容器的格区域居中；格式 `mm:ss`，超过 1 小时用 `h:mm:ss`。
+
+#### 5.1.3 到零与翻转
+
+1. 最后一格熄灭的瞬间触发完成：播放**五铃声**（连续 5 次短铃，默认间隔 120 ms、逐次轻微衰减），同时弹出完成通知（`ui.md` 通知中心）。
+2. 沙漏执行**翻转动画**，默认 600 ms，绕水平中轴转 180°；动画期间计时暂停在 0，不跳负值。
+3. 翻转完成后进入**正计时**：原下容器转为上容器（满沙视觉），原上容器转为下容器（空）。
+4. 翻转动画可在 `config` 中关闭；关闭时直接切换状态，五铃声仍播放。
+
+#### 5.1.4 正计时的显示差异
+
+1. **上容器不分格、不显示任何数字**，只保留空的容器轮廓。
+2. **下容器不分格**，用一整块连续填充表示累计时长，并在其中显示正计时时长。
+3. 正计时不套用 4 格映射：没有固定总量，分格会制造"有进度可走"的错觉。
+4. 正计时的作用是**回答"结束后又过了多久"**——到点之后每多过一段时间，下容器的填充就更满，便于一眼看出延误程度。
+
+#### 5.1.5 暂停、记录与回填
+
+1. **暂停 / 继续**：任意时刻可暂停，冻结当前显示；继续时从冻结值接着累计。倒计时与正计时两种状态下都可暂停。
+2. **记录**：每次完成、暂停或手动保存生成一条记录，字段：模式（倒计时 / 正计时）、设定总时长、实际时长、开始与结束时刻、是否完成、是否经过翻转。
+3. 记录以 `.rpt` 格式存放于 `/system/apps/time/history/`（结构复用 `procmon.md` 8.3），**只追加、不改写**，归档只读。
+4. **回填**：在暂停态或记录列表中选择「用此时长重新计时」，把当前正计时时长（或某条记录的实际时长）作为下一轮倒计时的初始值，立即启动新一轮倒计时。
+5. 回填只接受 **1 秒 – 24 小时**；超出范围拒绝并提示，不截断、不静默修正。
+6. 回填是**新建一轮**，不改写原记录；历史记录始终只读。
+
+#### 5.1.6 精度、休眠与错过
+
+1. 全部基于内核单调时钟（第 2 节第 2 条），不使用墙上时间，校时不影响计时。
+2. 休眠期间由 `time_svc.service` 托管；唤醒后按单调时钟补算，界面**直接跳到正确格位**，不逐格补动画。
+3. 休眠跨过到零时刻时：唤醒后先补播五铃声并标注「已错过」，再进入正计时；**正计时起点为到零时刻**，不是唤醒时刻，否则会少算延误。
+4. 关机期间无法计时；重新打开时按记录提示上一轮已中断，由用户决定继续或重新开始。
+
+#### 5.1.7 交互与无障碍
+
+1. 单击沙漏本体 = 暂停 / 继续；双击 = 复位；拖动颈部 = 调整时长（仅在倒计时未开始时可用）。
+2. 沙粒、容器描边与背景使用 `ui.md` 主题变量；深浅色主题下文字与背景对比度不低于 4.5:1。
+3. 格位变化同步以文字播报（如「剩余 3 分 20 秒」），供读屏使用；五铃声不替代视觉提示。
 
 ## 6 日历
 
@@ -126,8 +190,8 @@
 version = 1.0
 # 绑定目标子系统标识
 target = time
-env = python
-exec = /system/SystemApps/time/time_app
+env = native
+exec = /system/apps/time/time_app
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
 min_os_version = 1.0
@@ -146,11 +210,11 @@ time_app: timezone { } /internal/time/timezone
 time_app: regions { } /internal/time/regions
 time_app: clock_source { } /internal/time/source
 
-# ---- 可写控制条目：转换代码为Python，实现自动化控制 ----
-time_app: set_timezone { return self.set_timezone(tz) } /internal/time/set_tz
-time_app: add_region { return self.add_region(tz) } /internal/time/add_region
-time_app: remove_region { return self.remove_region(tz) } /internal/time/rm_region
-time_app: open { return self.open(page) } /internal/time/open
+# ---- 可写控制条目：转换 DLLO 实现自动化控制 ----
+time_app: set_timezone { /system/userland/runtime_libs/api/time_app_conv.dllo!set_timezone } /internal/time/set_tz
+time_app: add_region { /system/userland/runtime_libs/api/time_app_conv.dllo!add_region } /internal/time/add_region
+time_app: remove_region { /system/userland/runtime_libs/api/time_app_conv.dllo!remove_region } /internal/time/rm_region
+time_app: open { /system/userland/runtime_libs/api/time_app_conv.dllo!open } /internal/time/open
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:
@@ -175,8 +239,8 @@ ACL_OVERRIDE:
 version = 1.0
 # 绑定目标子系统标识
 target = time.sync
-env = python
-exec = /system/SystemApps/time/time_svc.service
+env = native
+exec = /system/apps/time/time_svc.service
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
 min_os_version = 1.0
@@ -196,13 +260,13 @@ time_sync: servers { } /internal/sync/servers
 time_sync: server_enabled { } /internal/sync/server_on
 time_sync: server_stats { } /internal/sync/server_stats
 
-# ---- 可写控制条目：转换代码为Python，实现自动化控制 ----
-time_sync: sync_now { return self.sync_now() } /internal/sync/now
-time_sync: add_server { return self.add_server(addr, port) } /internal/sync/add_server
-time_sync: remove_server { return self.remove_server(addr) } /internal/sync/rm_server
-time_sync: set_auto { return self.set_auto(enabled, interval) } /internal/sync/auto
-time_sync: enable_server { return self.enable_server(port, cidr, limit) } /internal/sync/server_start
-time_sync: disable_server { return self.disable_server() } /internal/sync/server_stop
+# ---- 可写控制条目：转换 DLLO 实现自动化控制 ----
+time_sync: sync_now { /system/userland/runtime_libs/api/time_sync_conv.dllo!sync_now } /internal/sync/now
+time_sync: add_server { /system/userland/runtime_libs/api/time_sync_conv.dllo!add_server } /internal/sync/add_server
+time_sync: remove_server { /system/userland/runtime_libs/api/time_sync_conv.dllo!remove_server } /internal/sync/rm_server
+time_sync: set_auto { /system/userland/runtime_libs/api/time_sync_conv.dllo!set_auto } /internal/sync/auto
+time_sync: enable_server { /system/userland/runtime_libs/api/time_sync_conv.dllo!enable_server } /internal/sync/server_start
+time_sync: disable_server { /system/userland/runtime_libs/api/time_sync_conv.dllo!disable_server } /internal/sync/server_stop
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:
@@ -231,8 +295,8 @@ ACL_OVERRIDE:
 version = 1.0
 # 绑定目标子系统标识
 target = time.timer
-env = python
-exec = /system/SystemApps/time/time_app
+env = native
+exec = /system/apps/time/time_app
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
 min_os_version = 1.0
@@ -250,29 +314,41 @@ time_timer: countdown_remaining { } /internal/timer/countdown_left
 time_timer: countup_ms { } /internal/timer/countup
 time_timer: pomodoro_phase { } /internal/timer/pomodoro_phase
 time_timer: pomodoro_count { } /internal/timer/pomodoro_count
+time_timer: hourglass_state { } /internal/timer/hourglass/state
+time_timer: hourglass_grid_upper { } /internal/timer/hourglass/grid_upper
+time_timer: hourglass_grid_lower { } /internal/timer/hourglass/grid_lower
+time_timer: countdown_total { } /internal/timer/countdown_total
 
-# ---- 可写控制条目：转换代码为Python，实现自动化控制 ----
-time_timer: stopwatch_start { return self.stopwatch_start() } /internal/timer/stopwatch_start
-time_timer: stopwatch_stop { return self.stopwatch_stop() } /internal/timer/stopwatch_stop
-time_timer: stopwatch_lap { return self.stopwatch_lap() } /internal/timer/stopwatch_lap
-time_timer: stopwatch_reset { return self.stopwatch_reset() } /internal/timer/stopwatch_reset
-time_timer: countdown_start { return self.countdown_start(seconds) } /internal/timer/countdown_start
-time_timer: countdown_pause { return self.countdown_pause() } /internal/timer/countdown_pause
-time_timer: countdown_resume { return self.countdown_resume() } /internal/timer/countdown_resume
-time_timer: countdown_cancel { return self.countdown_cancel() } /internal/timer/countdown_cancel
-time_timer: countup_start { return self.countup_start() } /internal/timer/countup_start
-time_timer: countup_pause { return self.countup_pause() } /internal/timer/countup_pause
-time_timer: countup_reset { return self.countup_reset() } /internal/timer/countup_reset
-time_timer: pomodoro_start { return self.pomodoro_start(work, rest, rounds) } /internal/timer/pomodoro_start
-time_timer: pomodoro_pause { return self.pomodoro_pause() } /internal/timer/pomodoro_pause
-time_timer: pomodoro_skip { return self.pomodoro_skip() } /internal/timer/pomodoro_skip
-time_timer: pomodoro_stop { return self.pomodoro_stop() } /internal/timer/pomodoro_stop
+# ---- 可写控制条目：转换 DLLO 实现自动化控制 ----
+time_timer: stopwatch_start { /system/userland/runtime_libs/api/time_timer_conv.dllo!stopwatch_start } /internal/timer/stopwatch_start
+time_timer: stopwatch_stop { /system/userland/runtime_libs/api/time_timer_conv.dllo!stopwatch_stop } /internal/timer/stopwatch_stop
+time_timer: stopwatch_lap { /system/userland/runtime_libs/api/time_timer_conv.dllo!stopwatch_lap } /internal/timer/stopwatch_lap
+time_timer: stopwatch_reset { /system/userland/runtime_libs/api/time_timer_conv.dllo!stopwatch_reset } /internal/timer/stopwatch_reset
+time_timer: countdown_start { /system/userland/runtime_libs/api/time_timer_conv.dllo!countdown_start } /internal/timer/countdown_start
+time_timer: countdown_pause { /system/userland/runtime_libs/api/time_timer_conv.dllo!countdown_pause } /internal/timer/countdown_pause
+time_timer: countdown_resume { /system/userland/runtime_libs/api/time_timer_conv.dllo!countdown_resume } /internal/timer/countdown_resume
+time_timer: countdown_cancel { /system/userland/runtime_libs/api/time_timer_conv.dllo!countdown_cancel } /internal/timer/countdown_cancel
+time_timer: countup_start { /system/userland/runtime_libs/api/time_timer_conv.dllo!countup_start } /internal/timer/countup_start
+time_timer: countup_pause { /system/userland/runtime_libs/api/time_timer_conv.dllo!countup_pause } /internal/timer/countup_pause
+time_timer: countup_reset { /system/userland/runtime_libs/api/time_timer_conv.dllo!countup_reset } /internal/timer/countup_reset
+time_timer: pomodoro_start { /system/userland/runtime_libs/api/time_timer_conv.dllo!pomodoro_start } /internal/timer/pomodoro_start
+time_timer: pomodoro_pause { /system/userland/runtime_libs/api/time_timer_conv.dllo!pomodoro_pause } /internal/timer/pomodoro_pause
+time_timer: pomodoro_skip { /system/userland/runtime_libs/api/time_timer_conv.dllo!pomodoro_skip } /internal/timer/pomodoro_skip
+time_timer: pomodoro_stop { /system/userland/runtime_libs/api/time_timer_conv.dllo!pomodoro_stop } /internal/timer/pomodoro_stop
+time_timer: hourglass_pause { /system/userland/runtime_libs/api/time_timer_conv.dllo!hourglass_pause } /internal/timer/hourglass/pause
+time_timer: hourglass_resume { /system/userland/runtime_libs/api/time_timer_conv.dllo!hourglass_resume } /internal/timer/hourglass/resume
+time_timer: hourglass_reset { /system/userland/runtime_libs/api/time_timer_conv.dllo!hourglass_reset } /internal/timer/hourglass/reset
+time_timer: seed_from_countup { /system/userland/runtime_libs/api/time_timer_conv.dllo!seed_from_countup } /internal/timer/hourglass/seed_countup
+time_timer: seed_from_record { /system/userland/runtime_libs/api/time_timer_conv.dllo!seed_from_record } /internal/timer/hourglass/seed_record
+time_timer: history_list { /system/userland/runtime_libs/api/time_timer_conv.dllo!history_list } /internal/timer/history/list
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:
     timer_fired(kind: str) ｜ /internal/event/timer_fired
     lap(index: int, ms: int) ｜ /internal/event/lap
     pomodoro_phase(phase: str) ｜ /internal/event/pomodoro_phase
+    hourglass_flipped(total_ms: u64) ｜ /internal/event/hourglass_flip
+    countdown_seeded(ms: u64, source: str) ｜ /internal/event/hourglass_seed
 
 # ---- 单接口独立限流规则（覆写全局限流） ----
 LIMIT_OVERRIDE:
@@ -290,8 +366,8 @@ ACL_OVERRIDE:
 version = 1.0
 # 绑定目标子系统标识
 target = time.schedule
-env = python
-exec = /system/SystemApps/time/time_svc.service
+env = native
+exec = /system/apps/time/time_svc.service
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
 min_os_version = 1.0
@@ -310,15 +386,15 @@ time_schedule: alarms { } /internal/schedule/alarms
 time_schedule: next_event { } /internal/schedule/next
 time_schedule: alarm_state { } /internal/schedule/alarm_state
 
-# ---- 可写控制条目：转换代码为Python，实现自动化控制 ----
-time_schedule: event_create { return self.event_create(title, start, end, all_day, repeat, remind) } /internal/schedule/event_create
-time_schedule: event_update { return self.event_update(id, field, value) } /internal/schedule/event_update
-time_schedule: event_delete { return self.event_delete(id, scope) } /internal/schedule/event_delete
-time_schedule: alarm_create { return self.alarm_create(time, repeat, sound) } /internal/schedule/alarm_create
-time_schedule: alarm_update { return self.alarm_update(id, field, value) } /internal/schedule/alarm_update
-time_schedule: alarm_delete { return self.alarm_delete(id) } /internal/schedule/alarm_delete
-time_schedule: alarm_snooze { return self.alarm_snooze(minutes) } /internal/schedule/alarm_snooze
-time_schedule: alarm_dismiss { return self.alarm_dismiss() } /internal/schedule/alarm_dismiss
+# ---- 可写控制条目：转换 DLLO 实现自动化控制 ----
+time_schedule: event_create { /system/userland/runtime_libs/api/time_schedule_conv.dllo!event_create } /internal/schedule/event_create
+time_schedule: event_update { /system/userland/runtime_libs/api/time_schedule_conv.dllo!event_update } /internal/schedule/event_update
+time_schedule: event_delete { /system/userland/runtime_libs/api/time_schedule_conv.dllo!event_delete } /internal/schedule/event_delete
+time_schedule: alarm_create { /system/userland/runtime_libs/api/time_schedule_conv.dllo!alarm_create } /internal/schedule/alarm_create
+time_schedule: alarm_update { /system/userland/runtime_libs/api/time_schedule_conv.dllo!alarm_update } /internal/schedule/alarm_update
+time_schedule: alarm_delete { /system/userland/runtime_libs/api/time_schedule_conv.dllo!alarm_delete } /internal/schedule/alarm_delete
+time_schedule: alarm_snooze { /system/userland/runtime_libs/api/time_schedule_conv.dllo!alarm_snooze } /internal/schedule/alarm_snooze
+time_schedule: alarm_dismiss { /system/userland/runtime_libs/api/time_schedule_conv.dllo!alarm_dismiss } /internal/schedule/alarm_dismiss
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:
@@ -346,6 +422,7 @@ ACL_OVERRIDE:
 2. 基础接口读当前时间、日期、时区、地区列表与时钟源；写切换时区、增删地区、打开页签。
 3. 校时接口读状态、上次成功、偏差、服务器列表与服务端状态；写立即同步、增删服务器、自动校时、启停服务端。
 4. 计时接口读秒表 / 倒计时 / 正计时 / 番茄状态；写各计时器的开始、暂停、复位、计次与阶段跳过。
+5. 沙漏视图相关：`hourglass_state` 取值 `idle` / `countdown` / `countup` / `paused`；`hourglass_grid_upper` / `hourglass_grid_lower` 为 0–4 的亮格数；`seed_from_countup` 与 `seed_from_record` 把正计时时长回填为新一轮倒计时，范围 1 秒–24 小时，越界返回错误。
 5. **改系统时间、校时与开启时间服务器 ACL 为 `user_admin`**；地区时间与计时工具为 `user_foreground`。
 6. 校时与时间服务器事件全部审计；服务端只应答只读时间，不接受任何写入。
 7. 主版本变更代表接口不兼容；内部实现可任意重构，只要版本号不变，外部无感知。

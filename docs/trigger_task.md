@@ -62,7 +62,7 @@
 version = 1.0
 # 绑定目标子系统标识
 target = trigger_task
-env = python
+env = native
 exec = /system/userland/trigger/trigger_task
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -80,12 +80,12 @@ trigger_task: task_list { } /internal/trigger/list
 trigger_task: task_state { } /internal/trigger/state
 trigger_task: trigger_log { } /internal/trigger/log
 
-# ---- 可写控制条目：转换代码为Python，实现任务控制 ----
-trigger_task: task_register { return self.register(task) } /internal/trigger/register
-trigger_task: task_unregister { return self.unregister(task_id) } /internal/trigger/unregister
-trigger_task: task_enable { return self.enable(task_id) } /internal/trigger/enable
-trigger_task: task_disable { return self.disable(task_id) } /internal/trigger/disable
-trigger_task: task_run_now { return self.run_now(task_id) } /internal/trigger/run_now
+# ---- 可写控制条目：转换 DLLO 实现任务控制 ----
+trigger_task: task_register { /system/userland/runtime_libs/api/trigger_task_conv.dllo!task_register } /internal/trigger/register
+trigger_task: task_unregister { /system/userland/runtime_libs/api/trigger_task_conv.dllo!task_unregister } /internal/trigger/unregister
+trigger_task: task_enable { /system/userland/runtime_libs/api/trigger_task_conv.dllo!task_enable } /internal/trigger/enable
+trigger_task: task_disable { /system/userland/runtime_libs/api/trigger_task_conv.dllo!task_disable } /internal/trigger/disable
+trigger_task: task_run_now { /system/userland/runtime_libs/api/trigger_task_conv.dllo!task_run_now } /internal/trigger/run_now
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:

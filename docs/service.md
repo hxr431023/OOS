@@ -20,7 +20,8 @@
 | 服务运行打包容器 | 服务实际运行的进程单元，可将多个不冲突服务打包为一个进程（每服务一个线程，参考 Windows svchost.exe） |
 | 服务文件 | 服务二进制程序，后缀 .service，由服务加载器加载 |
 | 自启配置 | 服务随系统启动自动拉起与否的配置，位于 `services/config` |
-| 权限配置 | 服务运行身份、ACL 标签的配置 |
+| 权限配置 | 服务运行身份、ACL 标签的配置；运行身份统一为 `root` |
+| 服务驱动 | root 服务通过内核服务驱动模块，以设备独占或虚拟设备方式在用户态承担驱动职责 |
 
 ## 1 定位与职责
 
@@ -38,6 +39,23 @@
 4. 服务运行身份与权限管理；
 5. 服务启停事件审计留痕。
 
+### 1.1 服务运行权限
+
+1. 所有服务统一以 **root** 账户身份运行，持有 root 令牌，拥有 **root 权限**；服务不以 `user` / `admin` 身份常驻。**唯一例外**：更新服务（`update.md`）以 `update` 账户运行，以保证系统重要文件只能经更新链路写入。主系统的更新服务只做检查、下载、校验与「待更新」标记；**实际写入内核与系统组件在救援分区安全模式中由安装程序以 `update` 身份执行**（`update.md` 1.1）。
+2. root 权限边界与 `account.md` 一致：服务**不得读写系统重要文件**（系统重要文件仅由 `update` 账户写入），**不得直接操作硬件寄存器 / MMIO**。
+3. 服务访问硬件一律通过内核硬件对象与条目（ACL 授权），不因 root 身份绕过内核；需要更新系统文件时，经 `update` 服务通道执行。
+4. 服务运行身份固定为 root（更新服务固定为 `update`），记录在 `services/config` 权限配置中；不允许服务自行降权、提权或冒用其他账户。
+5. 服务管理器只负责启停与状态管理，不改变服务的 root 身份；服务提权 / 降权不属于服务管理范畴。
+6. 服务崩溃按 `crash.md` 处理：单服务崩溃 → 绿屏并自动重启；关键服务连续失败 → 黄屏休眠重启；UI 层服务崩溃 → 蓝屏（必须重启、来不及休眠）；关键服务连锁失效 → 黑屏（UI 无法重启，最严重）。
+7. 服务可作为驱动运行：root 服务通过内核**服务驱动模块**申请**设备独占**或**虚拟设备**，在用户态完成驱动逻辑；I/O 经内核对象与映射缓冲，不直接访问 MMIO / DMA。设备仲裁由内核负责，服务只处理设备协议与业务。
+
+
+### 1.2 服务承接范围
+
+1. **命令行支持服务**：命令执行对象后端、内置命令注册、脚本解释器托管、命令白名单校验——逻辑复杂、可独立重启，**不得上移到微内核或内核扩展模块**。
+2. **管理与控制面**：服务管理器、加载器、打包容器、网络管理、存储管理、时间服务等低频控制业务。
+3. **易错硬件与第三方驱动**：崩溃隔离优先，避免整机 panic；确需性能的部分经 `kernel.md` 服务驱动模块以设备独占/虚拟设备方式实现。
+4. **不承接内核热路径**：文件系统、网络数据面、GPU 基础支持等性能敏感功能归内核扩展模块，不得整体下沉到服务造成性能倒退。
 
 ## 2 核心对象模型
 
@@ -99,7 +117,7 @@
 version = 1.0
 # 绑定目标子系统标识
 target = service
-env = python
+env = native
 exec = /system/userland/services/manager
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -116,15 +134,11 @@ object /system/api/service service
 service: list { } /internal/service/list
 service: state { } /internal/service/state
 
-# ---- 可写控制条目：转换代码为Python，实现服务操作 ----
-service: start {
-    self.start(name)
-} /internal/service/start
-service: stop { self.stop(name) } /internal/service/stop
-service: restart { self.restart(name) } /internal/service/restart
-service: set_auto {
-    self.set_auto(name, enabled)
-} /internal/service/auto
+# ---- 可写控制条目：转换 DLLO 实现服务操作 ----
+service: start { /system/userland/runtime_libs/api/service_conv.dllo!start } /internal/service/start
+service: stop { /system/userland/runtime_libs/api/service_conv.dllo!stop } /internal/service/stop
+service: restart { /system/userland/runtime_libs/api/service_conv.dllo!restart } /internal/service/restart
+service: set_auto { /system/userland/runtime_libs/api/service_conv.dllo!set_auto } /internal/service/auto
 
 # ---- 对外可监听标准事件（保持原规范） ----
 EVENT:

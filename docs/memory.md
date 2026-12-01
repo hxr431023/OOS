@@ -2,7 +2,7 @@
 
 ## 1 概述
 
-本文档定义自研操作系统内存子系统完整实现规范，涵盖物理内存管理、虚拟地址管理、公平配额调度、内存压力管控、OOM兜底策略。
+本文档定义自研操作系统内存子系统完整实现规范，涵盖物理内存管理、虚拟地址管理、公平调整分配、内存压力管控、OOM兜底策略。
 本系统采用**基准均分‑动态借用‑分级挤压‑缓冲降级**内存调度模型，用于避免单一进程耗尽整机内存资源。系统进程实施分级保护策略，在极端资源枯竭场景提供可预期的降级与兜底行为。
 
 全部内存配额、运行统计、压力通知事件均通过内核对象条目对外暴露，不新增独立系统调用。
@@ -23,6 +23,8 @@
 | long_term_peak | 滑动观测窗口内进程PSS内存占用峰值，用于核心进程自适应配额收缩逻辑 |
 | safety_margin | 自适应缩配安全余量，防止配额收缩后无法应对进程内存短期上涨 |
 | alloc_fail_grace | 内存耗尽缓冲模式，仅拦截用户态新增内存申请，不改动已经分配完成的内存页面 |
+| boot_mem_request | 启动期内存需求声明：模块在扩展清单中声明的最小可用内存字节数 |
+| reserved_pool | 启动预留池：按全部 `boot_mem_request` 预先划出、不参与公平均分的内存 |
 
 ## 3 进程资源优先级分类
 
@@ -41,21 +43,31 @@
 > core_system成员示例：init进程、窗口合成器、窗口管理器。
 > aux_system成员示例：网络管理服务、日志服务、通知服务、主题服务、统计采集服务。
 
-## 4 公平配额分配机制
+## 4 公平调整分配机制
 
-### 4.1 基准配额计算
+### 4.1 启动期内存需求声明（预留）
+
+1. **声明方式**：内核扩展模块在扩展文件清单中声明 `boot_mem_request`（字节数），表示"启动后至少需要这么多可用内存"；`.vdllo` 组件同样在清单中声明。未声明视为 0。
+2. **预留时机**：分配器在计算基准配额**之前**汇总全部声明，从可用物理内存中划出 `reserved_pool`；每个声明者获得不小于其声明值的可用额度。
+3. **不参与均分**：`reserved_pool` 从基准配额的分子中扣除，避免被普通进程摊薄——否则声明了也拿不到。
+4. **只保下限**：预留保证下限，不是上限；运行期仍可经 `free_shared_pool` 借用更多，但预留部分**不可回收、不可击穿**。
+5. **超额处理**：声明总和超过可用物理内存时，按 `kernel.md` 的启停分级先裁剪**可关闭**模块（GPU、VMX、网络扩展、非必需 FS 等）后重算；仍不足则拒绝启动并按 `crash.md` 红屏，不静默降级。
+6. **优先级**：不可关闭模块的声明优先于可关闭模块；服务与用户态进程不参与启动预留，走 4.2 的公平配额。
+7. **与 `min_quota` 的区别**：`boot_mem_request` 是**模块级、启动期一次性**的预留；`min_quota` 是**进程级、运行期持续**的保底，两者不互相替代。
+
+### 4.2 基准配额计算
 
 触发时机：进程创建、进程销毁、内存热插拔事件。
 
 计算公式：
 
 ```
-base_quota = total_user_ram / active_proc_count
+base_quota = (total_user_ram - reserved_pool) / active_proc_count
 ```
 
 新进程初始化：`effective_quota = base_quota`
 
-### 4.2 富余池动态借用
+### 4.3 富余池动态借用
 
 1. 进程实际内存占用低于自身`effective_quota`时，闲置配额回收进入`free_shared_pool`。
 2. 内存不足的进程优先从全局富余池申请临时配额扩容。
@@ -175,6 +187,7 @@ new_effective = long_term_peak + safety_margin
 3. 图形缓冲、共享内存模块需要遵从本规范的配额与映射约束；
 4. 虚拟机模块的客户内存同样纳入本套配额调度体系。
 5. 对象、条目内存归属由对象管理器统一承载（`objmgr.md`）。
+6. 跨进程内存不可互见：仅 IPC 共享内存对象可显式授权映射，越界访问由沙盒拒绝（`sandbox.md`）。
 
 ## 11 内存 `.api` 契约文件（memory.api 全文）
 
@@ -186,7 +199,7 @@ new_effective = long_term_peak + safety_margin
 version = 1.0
 # 绑定目标子系统标识
 target = memory
-env = python
+env = native
 exec = /system/hwsched/memory/manager
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -204,13 +217,9 @@ mem: mgr_status { } /internal/mem/status
 mem: proc_quota { } /internal/mem/quota
 mem: pressure_level { } /internal/mem/pressure
 
-# ---- 可写控制条目：转换代码为Python，实现内存配置 ----
-mem: set_grace {
-    return self.set_grace(timeout_ms)
-} /internal/mem/grace
-mem: set_policy {
-    return self.set_policy(sequence)
-} /internal/mem/policy
+# ---- 可写控制条目：转换 DLLO 实现内存配置 ----
+mem: set_grace { /system/userland/runtime_libs/api/mem_conv.dllo!set_grace } /internal/mem/grace
+mem: set_policy { /system/userland/runtime_libs/api/mem_conv.dllo!set_policy } /internal/mem/policy
 
 # ---- 对外可监听标准事件（保持原规范） ----
 EVENT:

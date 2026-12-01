@@ -65,7 +65,7 @@
 # clipboard.api 剪贴板对外接口契约
 version = 1.0
 target = clipboard
-env = python
+env = native
 exec = /system/desktop/clipboard/clip_svc
 internal_loc = map + symbol + register
 min_os_version = 1.0
@@ -79,18 +79,10 @@ clipboard: clip_formats { } /internal/clipboard/formats
 clipboard: clip_owner { } /internal/clipboard/owner
 
 # ---- 可写控制条目 ----
-clipboard: clip_set {
-    return self.clip_set(fmt, data)
-} /internal/clipboard/set
-clipboard: clip_get {
-    return self.clip_get(fmt)
-} /internal/clipboard/get
-clipboard: clip_claim {
-    return self.clip_claim()
-} /internal/clipboard/claim
-clipboard: clip_clear {
-    return self.clip_clear()
-} /internal/clipboard/clear
+clipboard: clip_set { /system/userland/runtime_libs/api/clipboard_conv.dllo!clip_set } /internal/clipboard/set
+clipboard: clip_get { /system/userland/runtime_libs/api/clipboard_conv.dllo!clip_get } /internal/clipboard/get
+clipboard: clip_claim { /system/userland/runtime_libs/api/clipboard_conv.dllo!clip_claim } /internal/clipboard/claim
+clipboard: clip_clear { /system/userland/runtime_libs/api/clipboard_conv.dllo!clip_clear } /internal/clipboard/clear
 
 # ---- 对外可监听标准事件 ----
 EVENT:

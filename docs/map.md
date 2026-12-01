@@ -7,7 +7,7 @@
 > 1. 完全基于 `os.md` 内核对象‑条目模型；地图子系统由**地图应用**（用户态应用）与**定位服务**（系统后台服务）两部分构成，运行于 Ring3。
 > 2. Ring1/Ring2 闲置；定位数据与地图访问受 `acl.md` 权限管控；位置信息属敏感隐私，读取经 `security.md` 授权与审计。
 > 3. **条目不在此文档硬编码**：地图与定位对外条目的集合、命名、权限由 `map.api` 契约文件声明，经 `.api` 桥接层加载；本文档只定义地图与定位的行为语义，契约全文见第 6 节。
-> 4. 对应目录树 `/system/SystemApps/map/`：地图应用主程序、定位服务、地图数据、配置。
+> 4. 对应目录树 `/system/apps/map/`：地图应用主程序、定位服务、地图数据、配置。
 > 5. 定位硬件（GPS 等）为硬件 IO 流对象，经 `hardware_svc.md` / `external_dev.md` 接入；网络定位（WiFi/基站）经 `net.md`。
 > 6. 依赖：`os.md`、`acl.md`、`fs.md`、`process.md`、`net.md`、`hardware_svc.md`、`external_dev.md`、`security.md`、`log.md`、`.api.md`。
 
@@ -76,7 +76,7 @@
 
 ## 5 地图数据与存放
 
-1. 地图数据（瓦片、POI）存放于 `/system/SystemApps/map/map_data`，只读。
+1. 地图数据（瓦片、POI）存放于 `/system/apps/map/map_data`，只读。
 2. 在线数据经 `net.md` 下载缓存；离线数据预置本地。
 3. 数据校验哈希防篡改（`security.md`）。
 
@@ -90,8 +90,8 @@
 version = 1.0
 # 绑定目标子系统标识
 target = map.location
-env = python
-exec = /system/SystemApps/map/location_svc
+env = native
+exec = /system/apps/map/location_svc
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
 min_os_version = 1.0
@@ -111,10 +111,10 @@ map_loc: timestamp { } /internal/loc/ts
 map_loc: provider { } /internal/loc/provider
 map_loc: satellite_count { } /internal/loc/satellites
 
-# ---- 可写控制条目：转换代码为Python，实现自动化控制 ----
-map_loc: enable { return self.enable() } /internal/loc/enable
-map_loc: disable { return self.disable() } /internal/loc/disable
-map_loc: request_fix { return self.request_fix() } /internal/loc/fix
+# ---- 可写控制条目：转换 DLLO 实现自动化控制 ----
+map_loc: enable { /system/userland/runtime_libs/api/map_loc_conv.dllo!enable } /internal/loc/enable
+map_loc: disable { /system/userland/runtime_libs/api/map_loc_conv.dllo!disable } /internal/loc/disable
+map_loc: request_fix { /system/userland/runtime_libs/api/map_loc_conv.dllo!request_fix } /internal/loc/fix
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:
@@ -137,8 +137,8 @@ ACL_OVERRIDE:
 version = 1.0
 # 绑定目标子系统标识
 target = map.app
-env = python
-exec = /system/SystemApps/map/map_app
+env = native
+exec = /system/apps/map/map_app
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
 min_os_version = 1.0
@@ -154,11 +154,11 @@ object /system/api/map/app map_app
 map_app: current_view { } /internal/map/view
 map_app: zoom_level { } /internal/map/zoom
 
-# ---- 可写控制条目：转换代码为Python，实现自动化控制 ----
-map_app: open_map { return self.open_map(path) } /internal/map/open
-map_app: pan { return self.pan(x, y) } /internal/map/pan
-map_app: zoom { return self.zoom(level) } /internal/map/zoom
-map_app: center_on { return self.center_on(lat, lon) } /internal/map/center
+# ---- 可写控制条目：转换 DLLO 实现自动化控制 ----
+map_app: open_map { /system/userland/runtime_libs/api/map_app_conv.dllo!open_map } /internal/map/open
+map_app: pan { /system/userland/runtime_libs/api/map_app_conv.dllo!pan } /internal/map/pan
+map_app: zoom { /system/userland/runtime_libs/api/map_app_conv.dllo!zoom } /internal/map/zoom
+map_app: center_on { /system/userland/runtime_libs/api/map_app_conv.dllo!center_on } /internal/map/center
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:

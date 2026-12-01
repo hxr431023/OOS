@@ -74,7 +74,7 @@
 version = 1.0
 # 绑定目标子系统标识
 target = auth
-env = python
+env = native
 exec = /system/security/auth/auth_svc.service
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -93,12 +93,12 @@ auth: state { } /internal/auth/state
 auth: fail_count { } /internal/auth/fail_count
 auth: last_login { } /internal/auth/last_login
 
-# ---- 可写控制条目：转换代码为Python，实现验证与凭据管理 ----
-auth: verify { return self.verify(user_id, factor, credential) } /internal/auth/verify
-auth: register_factor { return self.register_factor(user_id, factor, data) } /internal/auth/register
-auth: remove_factor { return self.remove_factor(user_id, factor) } /internal/auth/remove
-auth: lock { return self.lock(user_id, reason) } /internal/auth/lock
-auth: unlock { return self.unlock(user_id) } /internal/auth/unlock
+# ---- 可写控制条目：转换 DLLO 实现验证与凭据管理 ----
+auth: verify { /system/userland/runtime_libs/api/auth_conv.dllo!verify } /internal/auth/verify
+auth: register_factor { /system/userland/runtime_libs/api/auth_conv.dllo!register_factor } /internal/auth/register
+auth: remove_factor { /system/userland/runtime_libs/api/auth_conv.dllo!remove_factor } /internal/auth/remove
+auth: lock { /system/userland/runtime_libs/api/auth_conv.dllo!lock } /internal/auth/lock
+auth: unlock { /system/userland/runtime_libs/api/auth_conv.dllo!unlock } /internal/auth/unlock
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:

@@ -29,6 +29,7 @@
 4. **审计规则（`audit_rules`）**：定义哪些事件必须审计、留存时长。
 5. **全局配置（`config`）**：密码策略、会话超时、安全等级。
 6. **账户控制（`account`）**：账户模型（系统账户 / 用户账户）、角色分级、令牌与完整性级别、提权同意 / 凭据提示（`account.md`）。
+7. **沙盒（`sandbox`）**：进程访问隔离，默认拒绝跨进程访问内存、CPU 状态与句柄；跨进程只允许 IPC、procmon 表层数据与 `.api` 契约接口（`sandbox.md`）。
 
 ## 2 认证与授权
 
@@ -74,6 +75,7 @@
 7. **.api.md**：安全体系对外接口经 `security.api` 契约与桥接层。8. **secure_island.md**：认证与磁盘加密凭据由安全岛（TPM 2.0）密封保护。
 9. **session.md**：认证通过后由会话子系统（session.md）建立会话。
 10. **account.md**：账户角色、令牌、提权策略与账户管理由账户控制子系统（account.md）承载；安全策略包含账户与提权配置。
+11. **sandbox.md**：进程隔离边界、跨进程允许通道与越权审计由沙盒子系统承载；沙盒策略纳入安全策略配置。
 
 ## 8 安全体系 `.api` 契约文件（security.api 全文）
 
@@ -85,7 +87,7 @@
 version = 1.0
 # 绑定目标子系统标识
 target = security
-env = python
+env = native
 exec = /system/security/auth
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -103,20 +105,12 @@ security: session { } /internal/security/session
 security: fw_rules { } /internal/security/firewall/rules
 security: audit_list { } /internal/security/audit/list
 
-# ---- 可写控制条目：转换代码为Python，实现安全操作 ----
-security: login {
-    if not self.verify(username, credential):
-        raise PermissionError("认证失败")
-    return self.open_session(username)
-} /internal/security/auth/login
-security: logout { self.close_session(session_id) } /internal/security/auth/logout
-security: fw_add_rule {
-    self.add_rule(rule)
-} /internal/security/firewall/add
-security: encrypt {
-    return self.encrypt(data, key_id)
-} /internal/security/crypto/encrypt
-security: decrypt { return self.decrypt(data, key_id) } /internal/security/crypto/decrypt
+# ---- 可写控制条目：转换 DLLO 实现安全操作 ----
+security: login { /system/userland/runtime_libs/api/security_conv.dllo!login } /internal/security/auth/login
+security: logout { /system/userland/runtime_libs/api/security_conv.dllo!logout } /internal/security/auth/logout
+security: fw_add_rule { /system/userland/runtime_libs/api/security_conv.dllo!fw_add_rule } /internal/security/firewall/add
+security: encrypt { /system/userland/runtime_libs/api/security_conv.dllo!encrypt } /internal/security/crypto/encrypt
+security: decrypt { /system/userland/runtime_libs/api/security_conv.dllo!decrypt } /internal/security/crypto/decrypt
 
 # ---- 对外可监听标准事件（保持原规范） ----
 EVENT:
@@ -138,7 +132,7 @@ ACL_OVERRIDE:
 契约要点：
 
 1. 外部程序仅能访问 `/system/api/security` 标准虚拟对象，禁止直连安全服务内部实现。
-2. `login` 接口经 Python 转换代码校验凭证，失败拒绝并触发 `login_failed` 事件；登录限流防爆破。
+2. `login` 接口经转换 DLLO校验凭证，失败拒绝并触发 `login_failed` 事件；登录限流防爆破。
 3. 防火墙规则修改仅授权 `aux_system`；加密/解密授权前台用户。
 4. 主版本变更代表接口不兼容；内部实现可任意重构，只要版本号不变，外部无感知。
 

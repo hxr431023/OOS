@@ -47,10 +47,10 @@
 
 ### 1.3 接口映射表（TMMF）
 
-1. **接口映射表**以 TMMF 格式（`tmmf.md`）表达：Linux / POSIX 接口名到自研本地接口（对象条目 / 转换代码 / 多接口组合）的映射。
+1. **接口映射表**以 TMMF 格式（`tmmf.md`）表达：Linux / POSIX 接口名到自研本地接口（对象条目 / 转换绑定 DLLO / 多接口组合）的映射。
 2. **行格式**：数据行 `<\>标签组=内容组</>`——等号**左侧为搜索词**（Linux 接口名 / 别名，多个用**逗号**分隔），**右侧为映射结果**（本地接口 / 转换目标，多个用**分号**分隔）。
 3. **多搜索词 → 同一结果**：同一接口的多个别名（如 `lstat` / `fstatat`、`dup` / `dup2`）并列为多个搜索词，命中任一搜索词即映射到同一组结果。
-4. **使用位置**：兼容层按接口名查表，命中即按结果执行转换（调用本地对象条目 / Python 转换代码 / 组合接口）；未命中的接口按默认路径翻译。
+4. **使用位置**：兼容层按接口名查表，命中即按结果执行转换（调用本地对象条目 / 转换 DLLO / 组合接口）；未命中的接口按默认路径翻译。
 5. 映射表文件存放于 Linux 兼容层目录（`/system/linux/`），随兼容层加载。
 
 示例数据行：
@@ -100,8 +100,8 @@ Linux 兼容层对外接口统一由以下契约文件声明，文件存放于 `
 version = 1.1
 # 绑定目标子系统标识
 target = linux
-# 转换代码运行环境
-env = python
+# 转换绑定运行环境（原生 DLLO）
+env = native
 # 所属可执行文件命名空间（Linux 兼容层主可执行程序）
 exec = /system/linux_compat/compat
 internal_loc = map + symbol + register
@@ -123,53 +123,27 @@ linux: running_apps { } /internal/linux/apps
 linux: process_list { } /internal/linux/process
 linux: export_table { } /internal/linux/exports
 
-# ---- 可写控制条目：转换代码为Python，实现 ELF 加载、翻译与交互管理 ----
-linux: load_elf {
-    return self.load_elf(path)
-} /internal/linux/load
-linux: translate {
-    return self.translate(api)
-} /internal/linux/translate
-linux: register_syscall {
-    return self.register_syscall(no, handler)
-} /internal/linux/syscall_reg
+# ---- 可写控制条目：转换 DLLO 实现 ELF 加载、翻译与交互管理 ----
+linux: load_elf { /system/userland/runtime_libs/api/linux_conv.dllo!load_elf } /internal/linux/load
+linux: translate { /system/userland/runtime_libs/api/linux_conv.dllo!translate } /internal/linux/translate
+linux: register_syscall { /system/userland/runtime_libs/api/linux_conv.dllo!register_syscall } /internal/linux/syscall_reg
 
 # ---- 应用 / 进程交互管理：开启、关闭、结束进程 ----
-linux: launch_app {
-    return self.launch_app(path)
-} /internal/linux/launch
-linux: close_app {
-    return self.close_app(name)
-} /internal/linux/app_close
-linux: close_all_apps {
-    return self.close_all_apps()
-} /internal/linux/app_close_all
-linux: kill_process {
-    return self.kill_process(pid)
-} /internal/linux/process_kill
+linux: launch_app { /system/userland/runtime_libs/api/linux_conv.dllo!launch_app } /internal/linux/launch
+linux: close_app { /system/userland/runtime_libs/api/linux_conv.dllo!close_app } /internal/linux/app_close
+linux: close_all_apps { /system/userland/runtime_libs/api/linux_conv.dllo!close_all_apps } /internal/linux/app_close_all
+linux: kill_process { /system/userland/runtime_libs/api/linux_conv.dllo!kill_process } /internal/linux/process_kill
 
 # ---- 跨侧通讯：普通应用 ↔ Linux 应用 ----
-linux: ipc_send {
-    return self.ipc_send(target, data)
-} /internal/linux/ipc_send
-linux: ipc_recv {
-    return self.ipc_recv(chan)
-} /internal/linux/ipc_recv
+linux: ipc_send { /system/userland/runtime_libs/api/linux_conv.dllo!ipc_send } /internal/linux/ipc_send
+linux: ipc_recv { /system/userland/runtime_libs/api/linux_conv.dllo!ipc_recv } /internal/linux/ipc_recv
 
 # ---- 程序自动化：脚本 / 命令执行 ----
-linux: run_script {
-    return self.run_script(script)
-} /internal/linux/run
+linux: run_script { /system/userland/runtime_libs/api/linux_conv.dllo!run_script } /internal/linux/run
 # ---- Linux 程序暴露接口：登记、注销、调用（途径开放给其他 Linux 应用与原生应用） ----
-linux: export_register {
-    return self.export_register(name, prog, sig, loc)
-} /internal/linux/export_reg
-linux: export_unregister {
-    return self.export_unregister(name)
-} /internal/linux/export_unreg
-linux: export_call {
-    return self.export_call(name, args)
-} /internal/linux/export_call
+linux: export_register { /system/userland/runtime_libs/api/linux_conv.dllo!export_register } /internal/linux/export_reg
+linux: export_unregister { /system/userland/runtime_libs/api/linux_conv.dllo!export_unregister } /internal/linux/export_unreg
+linux: export_call { /system/userland/runtime_libs/api/linux_conv.dllo!export_call } /internal/linux/export_call
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:

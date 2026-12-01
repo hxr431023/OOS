@@ -7,6 +7,7 @@
 > 2. 安装 / 启动阶段在屏幕正中央最高图层显示**加载框（splash）**，展示安装进度、图标、程序名称（复用 `ui.md` 的 ui.splash 契约）。
 > 3. 安装过程涉及磁盘分区、镜像写入、引导项写入等**不可逆高危操作**，全部接口仅授权系统级调用（`aux_system`）。
 > 4. 安装介质镜像必须经过**签名与哈希校验**，未通过校验禁止写入（防篡改 / 防供应链攻击）。
+5. **安装介质即救援镜像**：安装盘本身就是一个精简、稳定的完整系统（借鉴 Ubuntu Live），启动后处于安全模式形态，安装程序只是其上的一个应用；同一份镜像在安装后原样写入磁盘救援分区，见 `recovery.md`。
 > 5. 升级 / 修复场景复用安装器的镜像校验与写入能力，具体升级策略见 `update.md`。
 
 ## 1 总体约束
@@ -39,10 +40,10 @@
 
 1. **引导加载**：从安装介质启动，加载安装器内核与镜像（显示加载框）。
 2. **语言与时区选择**：写入临时配置，供安装界面与首次配置使用。
-3. **分区规划**：选择目标磁盘，创建分区布局（系统分区 / 数据分区 / 交换分区），可预览与修改。
+3. **分区规划**：选择目标磁盘，创建 GPT 分区布局（引导分区 / **内核分区** / 系统分区 / 数据分区 / 交换分区 / **救援分区**），可预览与修改；内核分区使用 OOS 专用类型 GUID、A/B 双槽、不挂载，bootloader 按该类型直接定位并加载内核（`boot.md` 阶段 2）；救援分区默认 1.5–3 GiB、专用类型、不自动挂载（`recovery.md` 第 4 节）。
 4. **镜像校验**：读取安装镜像，校验哈希与数字签名；失败则终止并提示更换介质。
-5. **写入系统**：格式化分区、写入系统镜像与内核、写入引导程序。**系统镜像校验后整体写入（不逐文件解压 / 复制）**；系统文件不参与安装器的常规文件操作（第 1 节第 6 条）。
-6. **写入引导项**：向启动管理器注册新系统（含恢复 / 修复入口）。
+5. **写入系统**：格式化分区、写入系统镜像、**写入内核分区活动槽**（分区头 + 内核主镜像 + 扩展清单 + 扩展二进制）、写入引导程序到引导分区。**系统镜像校验后整体写入（不逐文件解压 / 复制）**；系统文件不参与安装器的常规文件操作（第 1 节第 6 条）。
+6. **写入引导项与救援分区**：向启动管理器注册新系统（正常启动 / 安全模式 / 救援环境三类入口）；把当前运行的救援镜像**原样写入目标磁盘的救援分区**（逐字节一致，无需额外下载），见 `recovery.md` 第 4 节。
 7. **首次配置**：创建用户账户、确认时区语言、选择隐私与更新策略；完成后重启进入系统。
 
 > 
@@ -58,7 +59,9 @@
 | `part_tool` | 分区规划与写入工具 |
 | `img_verify` | 镜像哈希与签名校验工具 |
 | `img_writer` | 系统镜像写入、引导项写入 |
+| `kernel_writer` | 内核分区头与 A/B 槽写入、校验（`boot.md` 阶段 2） |
 | `first_boot_cfg` | 首次配置向导（账户 / 时区 / 策略） |
+| `rescue_writer` | 救援镜像写入救援分区、清单生成与校验（`recovery.md`） |
 
 ## 5 安全要求
 
@@ -78,12 +81,14 @@
 6. **对接 secure_island.md**：首次配置生成的凭据由安全岛保护。
 7. **对接 exeo.md / dllo.md / uio.md**：应用安装部署可执行对象与动态链接库对象（含图形界面专用 uio）。
 8. **对接 process.md**：安装脚本执行与服务注册受进程与 ACL 约束。
+9. **对接 recovery.md**：安装介质与救援镜像同源；分区规划含救援分区；安装第 6 步原样写入救援镜像，三类启动项由 bootloader 维护。
 
 ## 7 设计取舍
 
 1. 安装器做成独立最小环境，不与目标系统混装，保证任何状态下都可修复。
 2. 分区阶段允许人工干预，镜像写入阶段全自动、不可中断（防止半写入损坏）。
 3. 校验优先于写入：宁可拒绝安装，不装一个被篡改的系统。
+4. 安装介质就是救援镜像，不做两份发布物：避免安装盘与恢复盘版本漂移，任一版本都能修任一版本（`recovery.md` 第 7 节）。
 
 ## 8 安装器 `.api` 契约文件（install.api 全文）
 
@@ -95,8 +100,8 @@
 version = 1.0
 # 绑定目标子系统标识
 target = install
-# 转换代码运行环境
-env = python
+# 转换绑定运行环境（原生 DLLO）
+env = native
 # 所属可执行文件命名空间（安装器主程序）
 exec = /system/install/installer
 internal_loc = map + symbol + register
@@ -116,24 +121,14 @@ install: disk_layout { } /internal/install/disk
 install: install_log { } /internal/install/log
 install: pkg_manifest { } /internal/install/pkg_manifest
 
-# ---- 可写控制条目：转换代码为Python，实现安装流程控制 ----
-install: verify_image {
-    return self.verify_image(path)
-} /internal/install/verify
-install: partition_apply {
-    return self.partition_apply(layout)
-} /internal/install/partition
-install: install_begin {
-    return self.install_begin(cfg)
-} /internal/install/begin
-install: install_abort {
-    return self.install_abort()
-} /internal/install/abort
-install: install_finish {
-    return self.install_finish()
-} /internal/install/finish
-install: app_install { return self.app_install(pkg) } /internal/install/app_install
-install: app_uninstall { return self.app_uninstall(app_id) } /internal/install/app_uninstall
+# ---- 可写控制条目：转换 DLLO 实现安装流程控制 ----
+install: verify_image { /system/userland/runtime_libs/api/install_conv.dllo!verify_image } /internal/install/verify
+install: partition_apply { /system/userland/runtime_libs/api/install_conv.dllo!partition_apply } /internal/install/partition
+install: install_begin { /system/userland/runtime_libs/api/install_conv.dllo!install_begin } /internal/install/begin
+install: install_abort { /system/userland/runtime_libs/api/install_conv.dllo!install_abort } /internal/install/abort
+install: install_finish { /system/userland/runtime_libs/api/install_conv.dllo!install_finish } /internal/install/finish
+install: app_install { /system/userland/runtime_libs/api/install_conv.dllo!app_install } /internal/install/app_install
+install: app_uninstall { /system/userland/runtime_libs/api/install_conv.dllo!app_uninstall } /internal/install/app_uninstall
 
 # ---- 对外可监听标准事件（安装进度与结果） ----
 EVENT:

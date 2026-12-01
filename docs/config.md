@@ -83,7 +83,7 @@
 version = 1.0
 # 绑定目标子系统标识
 target = config
-env = python
+env = native
 exec = /system/config/settings/settings_app
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -100,24 +100,14 @@ object /system/api/config cfg
 cfg: sysconfig { } /internal/config/sys
 cfg: appconf { } /internal/config/app
 
-# ---- 可写控制条目：转换代码为Python，实现配置读写 ----
+# ---- 可写控制条目：转换 DLLO 实现配置读写 ----
 # 设置 API：查看 / 更改系统配置表
-cfg: get {
-    return self.get(key)
-} /internal/config/get
-cfg: set {
-    return self.set(key, value)
-} /internal/config/set
+cfg: get { /system/userland/runtime_libs/api/cfg_conv.dllo!get } /internal/config/get
+cfg: set { /system/userland/runtime_libs/api/cfg_conv.dllo!set } /internal/config/set
 # 控制面板 API：程序经此查看 / 更改程序配置目录（程序不自建配置目录）
-cfg: get_appconf {
-    return self.get_appconf(app, key)
-} /internal/config/app/get
-cfg: set_appconf {
-    return self.set_appconf(app, key, value)
-} /internal/config/app/set
-cfg: open_panel {
-    return self.open_panel(name)
-} /internal/config/panel
+cfg: get_appconf { /system/userland/runtime_libs/api/cfg_conv.dllo!get_appconf } /internal/config/app/get
+cfg: set_appconf { /system/userland/runtime_libs/api/cfg_conv.dllo!set_appconf } /internal/config/app/set
+cfg: open_panel { /system/userland/runtime_libs/api/cfg_conv.dllo!open_panel } /internal/config/panel
 
 # ---- 对外可监听标准事件（保持原规范） ----
 EVENT:

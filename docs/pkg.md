@@ -99,7 +99,7 @@
 version = 1.0
 # 绑定目标子系统标识
 target = pkg
-env = python
+env = native
 exec = /system/pkg/pkg_manager
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -116,17 +116,11 @@ object /system/api/pkg pkg
 pkg: list { } /internal/pkg/list
 pkg: state { } /internal/pkg/state
 
-# ---- 可写控制条目：转换代码为Python，实现包管理操作 ----
-pkg: install {
-    self.install(name, version, source)
-} /internal/pkg/install
-pkg: remove {
-    self.remove(name)
-} /internal/pkg/remove
-pkg: upgrade { self.upgrade(name) } /internal/pkg/upgrade
-pkg: add_source {
-    self.add_source(url, priority)
-} /internal/pkg/source/add
+# ---- 可写控制条目：转换 DLLO 实现包管理操作 ----
+pkg: install { /system/userland/runtime_libs/api/pkg_conv.dllo!install } /internal/pkg/install
+pkg: remove { /system/userland/runtime_libs/api/pkg_conv.dllo!remove } /internal/pkg/remove
+pkg: upgrade { /system/userland/runtime_libs/api/pkg_conv.dllo!upgrade } /internal/pkg/upgrade
+pkg: add_source { /system/userland/runtime_libs/api/pkg_conv.dllo!add_source } /internal/pkg/source/add
 
 # ---- 对外可监听标准事件（保持原规范） ----
 EVENT:

@@ -2,7 +2,7 @@
 
 > 前提：
 > 1. **进程资源监视器**（procmon）对应 Windows 任务管理器 + 资源监视器：进程列表与操作 + CPU / 内存 / 磁盘 / 网络性能监控。
-> 2. 系统应用，部署于 `/system/SystemApps/procmon/`（`dirtree.md`）；按需启动，可常驻托盘。
+> 2. 系统组件，部署于 `/system/apps/procmon/`（`dirtree.md`）；按需启动，可常驻托盘。
 > 3. 进程数据来自进程对象与 CPU / 内存 / IO / 网络统计对象，不直接读取内核私有结构。
 > 4. 依赖：`process.md`、`cpu.md`、`memory.md`、`hwsched`、`storage.md`、`net.md`、`acl.md`、`ui.md`、`log.md`、`.api.md`。
 
@@ -55,6 +55,7 @@
 7. **ui.md**：窗口、图标、实时曲线绘制。
 8. **log.md**：结束进程、异常高占用写入审计。
 9. **boot.md**：非启动必需组件，登录后按需启动。
+10. **sandbox.md**：监视器只提供表层统计，不得扩展为跨进程内存读取通道；查询他人进程仍受 ACL 管控。
 
 ## 6 设计取舍
 
@@ -71,8 +72,8 @@
 version = 1.0
 # 绑定目标子系统标识
 target = procmon
-env = python
-exec = /system/SystemApps/procmon/procmon_app
+env = native
+exec = /system/apps/procmon/procmon_app
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
 min_os_version = 1.0
@@ -92,10 +93,10 @@ procmon: mem_usage { } /internal/procmon/mem
 procmon: io_stats { } /internal/procmon/io
 procmon: net_stats { } /internal/procmon/net
 
-# ---- 可写控制条目：转换代码为Python，实现进程操作 ----
-procmon: kill_process { return self.kill_process(pid) } /internal/procmon/kill
-procmon: start_app { return self.start_app(path, args) } /internal/procmon/start
-procmon: set_interval { return self.set_interval(ms) } /internal/procmon/interval
+# ---- 可写控制条目：转换 DLLO 实现进程操作 ----
+procmon: kill_process { /system/userland/runtime_libs/api/procmon_conv.dllo!kill_process } /internal/procmon/kill
+procmon: start_app { /system/userland/runtime_libs/api/procmon_conv.dllo!start_app } /internal/procmon/start
+procmon: set_interval { /system/userland/runtime_libs/api/procmon_conv.dllo!set_interval } /internal/procmon/interval
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:
@@ -118,3 +119,42 @@ ACL_OVERRIDE:
 2. 结束进程独立限流 10 次/秒；关键系统进程拒绝执行（`process.md` ACL）。
 3. 进程启停、高占用事件供托盘与告警提示（`ui.md`、`log.md`）。
 4. 采样数据只读，不暴露句柄内容，符合 `.api.md` 隔离约束。
+## 8 状态存储、报告与资源包
+
+### 8.1 目录布局
+
+```text
+/system/apps/procmon/
+├─ procmon_app/     主程序
+├─ memory/          内存状态快照（*.cres）
+├─ cpu/             CPU 状态快照（*.cres）
+├─ reports/         监控报告（*.rpt）
+├─ resources/       资源包（monitor.cres）
+└─ config/          采样周期、告警阈值
+```
+
+### 8.2 memory/ 与 cpu/
+
+1. `memory/` 保存内存监控快照与休眠前后摘要：采样时间、总量/可用/已用、进程内存排行、交换与压缩占用；文件命名 `mem-<YYYYMMDD-HHMMSS>.cres`，容器格式见 8.4。
+2. `cpu/` 保存 CPU 状态快照：总占用、每核/每簇占用、频率、调度队列长度、热区与降频记录；文件命名 `cpu-<YYYYMMDD-HHMMSS>.cres`，容器格式见 8.4。
+3. 两者只保存**监控采样与摘要**，不保存完整内存镜像；完整休眠镜像仍由 `power.md` 写入 `/system/suspend/data`，避免重复占用磁盘。
+4. 休眠/待机前由 procmon 采集一次基线快照，唤醒后再采集一次，用于对比与报告。
+
+### 8.3 reports/ 与 .rpt
+
+1. 报告由 procmon 生成，存放 `/system/apps/procmon/reports/`。
+2. 后缀 **`.rpt`**（report 的标准缩写）；UTF-8 文本，结构为：头部（生成时间、采样区间、系统版本、主机名）→ 指标表（CPU / 内存 / 磁盘 / 网络）→ 进程排行 → 异常项与结论。
+3. 报告只追加、不改写；归档文件只读，保留数量与周期由 `config` 决定。
+4. 报告生成属于只读采样，不修改进程状态；结束进程等操作仍按 `procmon.api` ACL 校验。
+
+### 8.4 .cres 通用压缩资源容器
+
+1. **`.cres`**（compressed resource，压缩资源容器）是**系统级统一容器**，不属于 procmon 独占；内核快照、内存 / CPU 状态快照、崩溃转储、资源包，以及后续其他需要快速解压的只读数据集合，一律使用该后缀。
+2. **压缩算法固定为 Zstandard**（RFC 8878），压缩级别 **3**，按 **1 MiB 独立帧**切分：各帧可并行解压，单帧损坏不影响其余帧，支持从任意帧起点定位读取。
+3. 仅当内容本身已是压缩数据（如 PNG、视频帧）时，该帧改用 **STORED** 模式原样存放，避免二次压缩——既不再省空间，又白耗 CPU。解码端必须同时支持 Zstandard 与 STORED 两种帧。
+4. **选型理由**：级别 3 是 zstd 的默认平衡点——压缩比略优于 `gzip -9`，解压吞吐在 GB/s 量级，远快于 `xz` / LZMA；相对 LZ4 则压缩比明显更高，额外解压开销很小，是"体积最小"和"速度最快"之间最实用的折中。
+5. 容器只读，更新时整体替换，不允许运行期修改包内文件。
+6. 容器内**必须**包含 `manifest.txt` 作为备注与识别文件：包名、版本、用途、类型（快照 / 转储 / 资源包）、文件清单、校验值；系统据此识别容器类型与完整性。
+7. 其余内容按 `manifest.txt` 清单存放；缺 manifest 或校验失败视为无效容器，拒绝加载。
+8. procmon 自身的资源包固定命名 `monitor.cres`，存放 `resources/`，用于秒级加载图标、报告模板、阈值预设、列布局。
+9. procmon 的 `memory/`、`cpu/` 快照同样按该容器落盘，即 `mem-<YYYYMMDD-HHMMSS>.cres`、`cpu-<YYYYMMDD-HHMMSS>.cres`。

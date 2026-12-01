@@ -49,6 +49,7 @@
 2. **格式化**：向 `format` 条目写入格式化请求；校验权限；调用磁盘文件系统模块完成格式化。
 3. **挂载**：按 `mount_rules` 自动挂载策略或手动请求挂载；挂载操作经 `fs.md` 挂载控制条目执行。
 4. **卸载**：安全卸载，先停用相关进程访问，再卸载卷。
+5. **救援分区保护**：救援分区使用专用类型、不进入自动挂载列表；`format` / 删除 / 缩小请求一律拒绝，仅安装器在分区规划阶段二次确认后可重建（`recovery.md` 2.2、8.5）。
 
 ## 4 RAID 管理
 
@@ -78,6 +79,7 @@
 6. **boot.md**：启动阶段挂载根文件系统；存储守护进程由 init 拉起。
 7. **.api.md**：存储管理对外接口经 `storage.api` 契约与桥接层。
 8. **backup.md**：备份目标卷管理与存储健康监控协同。
+9. **recovery.md**：救援分区专用类型、隐藏不挂载、删除保护；整盘加密时救援环境启动先解封密钥。
 
 ## 8 存储管理 `.api` 契约文件（storage.api 全文）
 
@@ -89,7 +91,7 @@
 version = 1.0
 # 绑定目标子系统标识
 target = storage
-env = python
+env = native
 exec = /system/storagemgr/storage_daemon
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -106,20 +108,12 @@ object /system/api/storage storage
 storage: volume_list { } /internal/storage/volumes
 storage: health { } /internal/storage/health
 
-# ---- 可写控制条目：转换代码为Python，实现存储操作 ----
-storage: format {
-    self.format(vol_id, fs_type)
-} /internal/storage/format
-storage: mount {
-    self.mount(vol_id, target)
-} /internal/storage/mount
-storage: unmount { self.unmount(vol_id) } /internal/storage/unmount
-storage: raid_create {
-    self.raid_create(level, members)
-} /internal/storage/raid/create
-storage: encrypt {
-    self.encrypt_volume(vol_id, key_id)
-} /internal/storage/encrypt
+# ---- 可写控制条目：转换 DLLO 实现存储操作 ----
+storage: format { /system/userland/runtime_libs/api/storage_conv.dllo!format } /internal/storage/format
+storage: mount { /system/userland/runtime_libs/api/storage_conv.dllo!mount } /internal/storage/mount
+storage: unmount { /system/userland/runtime_libs/api/storage_conv.dllo!unmount } /internal/storage/unmount
+storage: raid_create { /system/userland/runtime_libs/api/storage_conv.dllo!raid_create } /internal/storage/raid/create
+storage: encrypt { /system/userland/runtime_libs/api/storage_conv.dllo!encrypt } /internal/storage/encrypt
 
 # ---- 对外可监听标准事件（保持原规范） ----
 EVENT:

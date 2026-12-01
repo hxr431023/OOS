@@ -8,6 +8,9 @@
 > 2. 各子系统目录（kernel、devmgr、desktop、userland、cmd、hwsched、log、pkg、media、security、network、update、help、vm、storagemgr、backup、suspend、asm、api、filemgr、linux_compat、objmgr）分别对应 `os/specs` 下各子系统规范文档。
 > 3. 文档中涉及目录结构处一律以本文件为准；改动目录须同步维护本文件。
 > 4. 依赖：`fs.md`（VFS 与目录挂载语义）、`os.md`（对象模型）。
+> 5. **本文件只覆盖 `/system` 单根**：磁盘上的**救援分区**（隐藏分区，存放救援镜像）不属于 `/system`，其目录树见 `recovery.md` 第 6 节。
+> 6. `/system/kernel/` 是**内核分区**的只读 VFS 映射：内核主镜像与扩展文件的实际存储在内核分区（GPT 专用类型，bootloader 直接按分区类型定位加载），系统分区上不再保存第二份内核副本。
+> 7. 根文件系统除 `/system` 外，另有**与 `/system` 平级**的用户目录 `/home`、`/root`、`/skel`，布局与命名见 `home.md`；本文件不展开这三处。
 
 ## 图例
 
@@ -27,9 +30,9 @@
 ├─ kernel/
 │  ├─ core/                 🟢 内核主镜像、内核扩展二进制
 │  ├─ runtime/              ⚙️🖼️ 开机画面、内核参数模板
-│  ├─ modules/              🟢 Ring0内核硬件服务模块
+│  ├─ modules/              🟢 Ring0内核硬件服务模块（含 GPU 加速、服务驱动模块）
 │  ├─ rtc/                  🟢 时钟与时间服务（RTC/墙上/单调/定时器）
-│  └─ aux_modules/          🟢 内核附属功能模块（含嵌入内核态的第一方服务）
+│  └─ aux_modules/          🟢 内核附属功能模块（含嵌入内核态的第一方服务；可选模块可关闭）
 ├─ ipc/                      📦 进程间通信（IPC）实现代码（所有进程与进程之间通信）
 │  ├─ core/                  🟢 IPC 核心（对象-条目承载与事件等待框架，含事件信号）
 │  ├─ mq/                    🟢 消息队列实现
@@ -67,10 +70,12 @@
 ├─ userland/
 │  ├─ app_launcher/         🟢 普通应用启动器程序
 │  ├─ runtime_libs/         📦 用户态系统基础库
+│  │  └─ api/               📦 .api 转换 DLLO（<target>_conv.dllo，桥接层按契约在提供方进程内加载）
 │  ├─ services/
 │     ├─ manager/            🟢 服务管理器（命令行 + 图形界面，类 SCM/sc + services.msc）
 │     ├─ loader/             🟢 服务加载器（二进制程序，加载 .service 服务文件）
 │     ├─ host/               🟢 服务运行打包容器（多服务打包一进程/每服务一线程，类 svchost）
+│     ├─ cmd_support.service 🟢 命令行支持服务（root 身份，命令执行对象后端/内置命令注册）
 │     ├─ daemons/           🟢 全部常驻后台系统守护进程
 │     └─ config/            ⚙️ 服务自启、权限配置
 │  └─ trigger/              🟢 触发任务器（类 Windows 任务计划程序：按计划/条件触发任务）
@@ -87,7 +92,7 @@
 │  ├─ tpmeo_mgr/            🟢 临时文件对象管理器（创建/读写/过期清理）
 │  └─ config/               ⚙️ 临时目录、默认 ttl 配置
 ├─ cmd/
-│  ├─ terminal/             🟢 图形终端程序
+│  ├─ terminal/             🟢 命令终端程序（原命令提示符，仅做输入输出）
 │  ├─ builtin_cmds/         🟢 内置基础命令可执行
 │  ├─ tools/                🟢 命令行工具集二进制
 │  ├─ script_interp/        🟢 脚本解释器可执行
@@ -181,12 +186,17 @@
 │  ├─ restore_tools/        🟢 系统还原工具集
 │  ├─ rules/                ⚙️ 增量/全量备份策略
 │  └─ config/               ⚙️ 备份保留周期配置
+├─ component_store/         📦 备份还原点与系统组件回退（类 WinSxS 组件存储）
+│  ├─ backup_points/        💾 系统还原点索引与元数据
+│  ├─ rollback/             💾 可回退的系统组件副本（更新失败回滚用）
+│  ├─ manifests/            ⚙️ 组件清单、签名与版本信息
+│  └─ config/               ⚙️ 保留策略、回退开关
 ├─ suspend/
 │  ├─ suspend_daemon/       🟢 待机/休眠管理守护进程
 │  ├─ hibernate_tools/      🟢 休眠镜像校验、处理工具
 │  ├─ power_rules/          ⚙️ 电源策略、唤醒源白名单
 │  ├─ config/               ⚙️ 休眠压缩参数、唤醒脚本
-│  └─ data/                 💾 运行时休眠镜像、进程转存快照，无可执行
+│  └─ data/                 💾 运行时休眠镜像、进程转存快照（*.cres），无可执行
 │     ├─ hiber_system/
 │     └─ proc_dump/
 │        └─ …… #按程序名动态生成文件夹
@@ -195,7 +205,7 @@
 │  ├─ src/                  ❗成品系统为空，不存放汇编源码
 │  ├─ bin/                  🟢 汇编工具链产出二进制
 │  └─ config/               ⚙️ 汇编编译架构配置
-├─ SystemApps/                 📦 系统应用目录（语言编译器 + 全部系统应用）
+├─ apps/                 📦 系统组件目录（语言编译器 + 全部系统组件）
 │  ├─ python/                 📦 Python 编译器 / 运行时
 │  ├─ java/                   📦 Java 编译器 / 运行时
 │  ├─ map/
@@ -235,14 +245,26 @@
 │  ├─ time/
 │  │  ├─ time_app/             🟢 时间应用主程序（任务栏时钟、地区时间、计时工具）
 │  │  ├─ time_svc.service      🟢 后台校时与时间服务器服务（NTP 客户端/服务端）
+│  │  ├─ hourglass/            🖼️ 沙漏视图资源与翻转动画
+│  │  ├─ history/              💾 计时记录（*.rpt，只追加）
 │  │  └─ config/               ⚙️ 时区库、地区列表、时间服务器、日历/日程/闹钟与计时配置
-│  └─ procmon/
+│  ├─ procmon/
 │  │  ├─ procmon_app/          🟢 进程资源监视器主程序（类任务管理器/资源监视器）
+│  │  ├─ memory/               💾 内存状态快照（*.cres，采样、休眠前后摘要）
+│  │  ├─ cpu/                  💾 CPU 状态快照（*.cres，占用、调度、频率）
+│  │  ├─ reports/              💾 监控报告（*.rpt）
+│  │  ├─ resources/            📦 资源包（monitor.cres，内含 manifest.txt 备注）
 │  │  └─ config/               ⚙️ 监控采样周期、告警阈值配置
+│  └─ filemgr/
+│     ├─ filemgr_app/          🟢 图形界面（文件资源管理器窗口）
+│     ├─ filemgr.service       🟢 文件服务（目录树、搜索、分类清单的唯一维护者）
+│     ├─ index/
+│     │  ├─ tree.xml           ⚙️ 目录树索引（文件夹嵌套 + 文件条目）
+│     │  └─ catalog.xml        ⚙️ 后缀分类清单（按扩展名累积）
+│     └─ config/               ⚙️ 视图、排序、搜索范围配置
 ├─ api/         ⚙️【机器契约！不是文档】存放*.api契约文件，供桥接层加载解析，机器读取
 │  ├─ ipc/                  ⚙️ IPC 子系统契约（9 个：core/mq/shm/sem/fifo/sock/sig/mirror/dual）
 │  └─ bridge/               🟢 API桥接服务本体可执行程序（解析加载 .api 契约）
-├─ filemgr/                 🟢 系统文件管理器主程序
 ├─ linux_compat/
 │  ├─ compat/               🟢 Linux 兼容层主可执行程序（ELF 加载 / 系统调用翻译 / 应用与进程管理）
 │  ├─ config/               ⚙️ Linux兼容层配置

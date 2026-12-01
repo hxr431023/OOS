@@ -189,7 +189,7 @@ CPU 调度对外接口统一由以下契约文件声明，文件存放于 `/syst
 version = 1.0
 # 绑定目标子系统标识
 target = cpu
-env = python
+env = native
 exec = /system/hwsched/cpu/scheduler
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -207,22 +207,12 @@ cpu: cluster_info { } /internal/cpu/cluster
 cpu: cluster_load { } /internal/cpu/load
 cpu: proc_sched { } /internal/cpu/sched
 
-# ---- 可写控制条目：转换代码为Python，实现调度配置 ----
-cpu: set_weight {
-    return self.set_weight(pid, weight)
-} /internal/cpu/weight
-cpu: set_preference {
-    return self.set_preference(pid, pref)
-} /internal/cpu/pref
-cpu: set_affinity {
-    return self.set_affinity(pid, mask)
-} /internal/cpu/affinity
-cpu: set_policy {
-    return self.set_policy(policy)
-} /internal/cpu/policy
-cpu: set_irq_affinity {
-    return self.set_irq_affinity(irq, mask)
-} /internal/cpu/irq
+# ---- 可写控制条目：转换 DLLO 实现调度配置 ----
+cpu: set_weight { /system/userland/runtime_libs/api/cpu_conv.dllo!set_weight } /internal/cpu/weight
+cpu: set_preference { /system/userland/runtime_libs/api/cpu_conv.dllo!set_preference } /internal/cpu/pref
+cpu: set_affinity { /system/userland/runtime_libs/api/cpu_conv.dllo!set_affinity } /internal/cpu/affinity
+cpu: set_policy { /system/userland/runtime_libs/api/cpu_conv.dllo!set_policy } /internal/cpu/policy
+cpu: set_irq_affinity { /system/userland/runtime_libs/api/cpu_conv.dllo!set_irq_affinity } /internal/cpu/irq
 
 # ---- 对外可监听标准事件（保持原规范） ----
 EVENT:

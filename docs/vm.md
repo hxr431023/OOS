@@ -150,7 +150,7 @@
 version = 1.0
 # 绑定目标子系统标识
 target = vm
-env = python
+env = native
 exec = /system/vm/vm_manager
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -172,14 +172,14 @@ vm: vcpu_weight { } /internal/vm/vcpu_weight
 vm: passthrough_devices { } /internal/vm/passthrough
 vm: tap_interface { } /internal/vm/tap
 
-# ---- 可写控制条目：转换代码为Python，实现自动化控制 ----
-vm: start { return self.start() } /internal/vm/start
-vm: pause { return self.pause() } /internal/vm/pause
-vm: stop { return self.stop() } /internal/vm/stop
-vm: reset { return self.reset() } /internal/vm/reset
-vm: snapshot { return self.snapshot(name) } /internal/vm/snapshot
-vm: add_passthrough { return self.add_passthrough(dev_id) } /internal/vm/add_passthrough
-vm: attach_tap { return self.attach_tap(ifname) } /internal/vm/attach_tap
+# ---- 可写控制条目：转换 DLLO 实现自动化控制 ----
+vm: start { /system/userland/runtime_libs/api/vm_conv.dllo!start } /internal/vm/start
+vm: pause { /system/userland/runtime_libs/api/vm_conv.dllo!pause } /internal/vm/pause
+vm: stop { /system/userland/runtime_libs/api/vm_conv.dllo!stop } /internal/vm/stop
+vm: reset { /system/userland/runtime_libs/api/vm_conv.dllo!reset } /internal/vm/reset
+vm: snapshot { /system/userland/runtime_libs/api/vm_conv.dllo!snapshot } /internal/vm/snapshot
+vm: add_passthrough { /system/userland/runtime_libs/api/vm_conv.dllo!add_passthrough } /internal/vm/add_passthrough
+vm: attach_tap { /system/userland/runtime_libs/api/vm_conv.dllo!attach_tap } /internal/vm/attach_tap
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:

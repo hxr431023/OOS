@@ -118,7 +118,10 @@
 
 1. **`.sys` 系统文件后缀**：系统二进制程序，以及非文本、非其他类型的系统文件，统一使用 `.sys` 后缀标识（系统级文件）。
 2. 文本、配置、文档等已定义格式的文件，按其既有后缀 / 格式存放（见各子系统规范）；不属于任何已定义格式的系统二进制 / 杂项文件一律归入 `.sys`。
-3. 运行位置（内核态 / 用户态）规则见 os.md 第 3 节：与内核相关→内核态；易崩溃 / 与内核无关→用户态。
+3. **`.cres` 压缩资源容器**：系统级通用容器后缀（compressed resource），统一承载内核快照、内存 / CPU 状态快照、崩溃转储、资源包，以及后续新增的一切“需快速解压的只读数据集合”。压缩算法固定为 **Zstandard，级别 3，1 MiB 独立帧**（内容本身已压缩时用 STORED 帧），容器结构与识别规则见 procmon.md 8.4；缺 `manifest.txt` 备注或校验失败即拒绝加载。
+4. **`.vdllo` 虚拟 DLLO**：内核态模块形态，只在扩展清单中声明、随内核镜像编译与签名，**不存在独立磁盘文件**；不得出现在 `/system`，用户态不可加载（dllo.md 第 11 节）。
+5. **`.rpt` 报告**：纯文本报告的统一后缀，结构见 procmon.md 8.3。
+6. 运行位置（内核态 / 用户态）规则见 os.md 第 3 节：与内核相关→内核态；易崩溃 / 与内核无关→用户态。
 
 ## 10 系统目录树
 
@@ -134,7 +137,7 @@
 version = 1.0
 # 绑定目标子系统标识
 target = fs
-env = python
+env = native
 exec = /system/kernel/modules
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -152,13 +155,9 @@ fs: mounts { } /internal/fs/mounts
 fs: block_info { } /internal/fs/block
 fs: stat { } /internal/fs/stat
 
-# ---- 可写控制条目：转换代码为Python，实现挂载与查询 ----
-fs: mount {
-    return self.mount(target, backend, opts)
-} /internal/fs/mount
-fs: umount {
-    return self.umount(target)
-} /internal/fs/umount
+# ---- 可写控制条目：转换 DLLO 实现挂载与查询 ----
+fs: mount { /system/userland/runtime_libs/api/fs_conv.dllo!mount } /internal/fs/mount
+fs: umount { /system/userland/runtime_libs/api/fs_conv.dllo!umount } /internal/fs/umount
 
 # ---- 对外可监听标准事件（保持原规范） ----
 EVENT:

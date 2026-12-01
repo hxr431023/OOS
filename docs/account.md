@@ -32,7 +32,7 @@
 ### 1.1 系统账户
 
 1. **`system`（系统账户）**：Windows SYSTEM 语义的内置最高权限账户，用于内核组件、init（`boot.md`）、核心服务；**几乎可以操作系统中任何类型的文件与资源**——硬件（MMIO / DMA / 中断 / 固件）、系统服务与进程、普通系统文件与用户文件；但**不能读、也不能写自己的文件**：system 账户自身记录与凭据、正在运行的内核镜像、自身服务代码、账户库等系统重要文件一律不可访问；系统重要文件只由 `update` 在更新时写入；**不可交互登录**、无登录界面入口，只能由内核 / init 以服务方式使用；全部操作强制审计。
-2. **`update`（更新权限账户）**：Windows 更新账户语义的**受限专用账户**——是**系统重要文件唯一的更新写入身份**：只允许读写更新区与系统部件、执行替换与回滚；**不能操作硬件**、不能管理账户、不能改 ACL、不能安装任意软件；更新服务（`update.md`）以该账户身份运行。独立于 `system`，使更新链路被攻破时不等于拿到全系统权限。
+2. **`update`（更新权限账户）**：Windows 更新账户语义的**受限专用账户**——是**系统重要文件唯一的更新写入身份**：只允许读写更新区与系统部件、执行替换与回滚；**不能操作硬件**、不能管理账户、不能改 ACL、不能安装任意软件；更新服务（`update.md`）与**救援环境中的更新执行程序**均以该账户身份运行。独立于 `system`，使更新链路被攻破时不等于拿到全系统权限。
 
 ### 1.2 用户账户
 
@@ -69,7 +69,7 @@
 2. 进程派生**默认继承父令牌**；**提权不继承**——提权只为目标进程创建高令牌，父进程与会话默认令牌保持标准，防止提权沿进程树扩散。
 3. 完整性级别：`low`（沙箱 / 不可信应用）、`medium`（普通用户标准）、`high`（管理员提权）、`system`（系统账户 / 内核服务）。
 4. ACL 判定时按令牌映射权限标签（`acl.md`），不新增权限位；账户角色只决定可获得哪些标签，不绕过对象 ACL。
-5. 服务进程按服务文件声明的运行身份分配令牌（`system` / `update` / 专用服务账户）；服务运行期间**不得自行提权**。
+5. 服务进程默认以 **`root`** 身份运行并分配 root 令牌；**唯一例外**是更新服务（`update.md`）以 `update` 账户运行，因为它是系统重要文件的唯一写入者（主系统侧只检查 / 下载 / 标记，实际写入在救援分区由安装程序以 `update` 身份完成）；服务运行期间**不得自行提权**。
 6. `system` 与 `update` 账户令牌只能由 init / 服务加载器在启动阶段分配，用户态 API 不可申请。
 7. `system` 的「**不能读也不能写自身文件**」由内核强制：system 账户自身记录与凭据、正在运行的内核镜像、自身服务代码、账户库等系统重要文件，对 system 一律不可读、不可写；该限制不依赖 ACL 配置，任何提权都无法绕过。
 8. 系统重要文件的**读写**只由 `update` 账户在更新路径执行；`system` 不读、不写系统重要文件，二者职责不重叠。
@@ -128,7 +128,7 @@
 # account.api 账户控制对外接口契约
 version = 1.0
 target = account
-env = python
+env = native
 exec = /system/security/account/account_svc.service
 internal_loc = map + symbol + register
 min_os_version = 1.0
@@ -143,35 +143,17 @@ account: account_info { } /internal/account/info
 account: current_token { } /internal/account/token
 
 # ---- 可写控制条目：账户管理 ----
-account: account_create {
-    return self.account_create(name, role)
-} /internal/account/create
-account: account_delete {
-    return self.account_delete(account_id)
-} /internal/account/delete
-account: account_set_role {
-    return self.account_set_role(account_id, role)
-} /internal/account/set_role
-account: account_enable {
-    return self.account_enable(account_id)
-} /internal/account/enable
-account: account_disable {
-    return self.account_disable(account_id)
-} /internal/account/disable
-account: account_set_policy {
-    return self.account_set_policy(account_id, policy)
-} /internal/account/set_policy
+account: account_create { /system/userland/runtime_libs/api/account_conv.dllo!account_create } /internal/account/create
+account: account_delete { /system/userland/runtime_libs/api/account_conv.dllo!account_delete } /internal/account/delete
+account: account_set_role { /system/userland/runtime_libs/api/account_conv.dllo!account_set_role } /internal/account/set_role
+account: account_enable { /system/userland/runtime_libs/api/account_conv.dllo!account_enable } /internal/account/enable
+account: account_disable { /system/userland/runtime_libs/api/account_conv.dllo!account_disable } /internal/account/disable
+account: account_set_policy { /system/userland/runtime_libs/api/account_conv.dllo!account_set_policy } /internal/account/set_policy
 
 # ---- 可写控制条目：提权 ----
-account: elevate_request {
-    return self.elevate_request(account_id, reason)
-} /internal/account/elevate_request
-account: elevate_consent {
-    return self.elevate_consent(request_id)
-} /internal/account/elevate_consent
-account: elevate_deny {
-    return self.elevate_deny(request_id)
-} /internal/account/elevate_deny
+account: elevate_request { /system/userland/runtime_libs/api/account_conv.dllo!elevate_request } /internal/account/elevate_request
+account: elevate_consent { /system/userland/runtime_libs/api/account_conv.dllo!elevate_consent } /internal/account/elevate_consent
+account: elevate_deny { /system/userland/runtime_libs/api/account_conv.dllo!elevate_deny } /internal/account/elevate_deny
 
 # ---- 对外可监听标准事件 ----
 EVENT:

@@ -63,7 +63,7 @@
 version = 1.0
 # 绑定目标子系统标识
 target = asm
-env = python
+env = native
 exec = /system/asm/asm_tools
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -80,12 +80,10 @@ object /system/api/asm asm
 asm: info { } /internal/asm/info
 asm: arch_config { } /internal/asm/config
 
-# ---- 可写控制条目：转换代码为Python，实现构建操作 ----
-asm: assemble {
-    self.assemble(src, arch, out)
-} /internal/asm/assemble
-asm: link { self.link(objects, out, script) } /internal/asm/link
-asm: disassemble { return self.disassemble(bin, arch) } /internal/asm/disasm
+# ---- 可写控制条目：转换 DLLO 实现构建操作 ----
+asm: assemble { /system/userland/runtime_libs/api/asm_conv.dllo!assemble } /internal/asm/assemble
+asm: link { /system/userland/runtime_libs/api/asm_conv.dllo!link } /internal/asm/link
+asm: disassemble { /system/userland/runtime_libs/api/asm_conv.dllo!disassemble } /internal/asm/disasm
 
 # ---- 对外可监听标准事件（保持原规范） ----
 EVENT:

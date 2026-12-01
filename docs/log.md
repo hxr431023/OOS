@@ -155,7 +155,7 @@
 version = 1.0
 # 绑定目标子系统标识
 target = log
-env = python
+env = native
 exec = /system/log/logger_daemon
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -173,19 +173,11 @@ log: global_config { } /internal/log/config
 log: stats { } /internal/log/stats
 log: audit { } /internal/log/audit
 
-# ---- 可写控制条目：转换代码为Python，实现日志提交与控制 ----
-log: submit {
-    return self.submit(level, module, msg)
-} /internal/log/submit
-log: set_level {
-    return self.set_level(level)
-} /internal/log/level
-log: set_rot {
-    return self.set_rot(policy)
-} /internal/log/rot
-log: read {
-    return self.read(filter)
-} /internal/log/read
+# ---- 可写控制条目：转换 DLLO 实现日志提交与控制 ----
+log: submit { /system/userland/runtime_libs/api/log_conv.dllo!submit } /internal/log/submit
+log: set_level { /system/userland/runtime_libs/api/log_conv.dllo!set_level } /internal/log/level
+log: set_rot { /system/userland/runtime_libs/api/log_conv.dllo!set_rot } /internal/log/rot
+log: read { /system/userland/runtime_libs/api/log_conv.dllo!read } /internal/log/read
 
 # ---- 对外可监听标准事件（保持原规范） ----
 EVENT:

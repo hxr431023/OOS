@@ -73,7 +73,7 @@
 # rtc.api 时间与时钟对外接口契约
 version = 1.0
 target = rtc
-env = python
+env = native
 exec = /system/kernel/rtc
 internal_loc = map + symbol + register
 min_os_version = 1.0
@@ -90,18 +90,10 @@ rtc: tz_get { } /internal/rtc/tz
 rtc: ntp_status { } /internal/rtc/ntp
 
 # ---- 可写控制条目 ----
-rtc: time_set {
-    return self.time_set(ns)
-} /internal/rtc/wall_set
-rtc: rtc_set {
-    return self.rtc_set(ns)
-} /internal/rtc/rtc_set
-rtc: tz_set {
-    return self.tz_set(tz)
-} /internal/rtc/tz_set
-rtc: ntp_sync {
-    return self.ntp_sync()
-} /internal/rtc/ntp_sync
+rtc: time_set { /system/userland/runtime_libs/api/rtc_conv.dllo!time_set } /internal/rtc/wall_set
+rtc: rtc_set { /system/userland/runtime_libs/api/rtc_conv.dllo!rtc_set } /internal/rtc/rtc_set
+rtc: tz_set { /system/userland/runtime_libs/api/rtc_conv.dllo!tz_set } /internal/rtc/tz_set
+rtc: ntp_sync { /system/userland/runtime_libs/api/rtc_conv.dllo!ntp_sync } /internal/rtc/ntp_sync
 
 # ---- 对外可监听标准事件 ----
 EVENT:

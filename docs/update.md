@@ -29,6 +29,19 @@
 4. 与 `pkg.md` 软件包升级协同（包级 vs 系统级）；
 5. 更新记录审计留痕。
 
+### 1.1 更新执行环境：救援分区安全模式
+
+1. **原则**：凡会替换**内核、系统服务或系统组件文件**的更新，**不在主系统运行中执行**。主系统侧只完成检查、下载、签名校验与「待更新」标记写入，随后重启进入**救援分区的安全模式实例**（`recovery.md` 2.2）。
+2. **为什么不在运行中更新**：运行中的系统无法安全替换正在使用的内核与核心服务；救援环境里主系统完全未运行，写盘不会与运行中的代码冲突，也不会出现"一半新一半旧"的中间状态。
+3. **执行主体**：救援环境中由**安装程序（installer）**执行更新——它具备目标磁盘写权限（`recovery.md` 3.1）；更新仍以 **`update` 账户**身份写入系统重要文件。失败后的修复与回退交给 **RE 工具集**。
+4. **写入顺序**：
+   4.1 内核 → 内核分区**非活动槽**，校验通过后只改分区头活动槽；
+   4.2 系统组件 → `/system/component_store` 待提交区，并写待提交清单；
+   4.3 重启回主系统后由 init 提交清单，**提交成功才清理旧副本**。
+5. **不需要进救援环境的更新**：不触碰系统重要文件的更新（普通应用、用户态服务配置、`.cres` 资源包）可在主系统内完成，但仍需签名校验与回滚点。
+6. **失败处理**：任一步失败都不切换活动槽、不提交清单；回主系统继续使用旧版本，失败原因写入救援分区 `state/`，并计入连续失败计数（`recovery.md` 7）。
+7. **用户侧体验**：系统只提示「更新将在重启后完成」，不在主系统里弹出反复重启；完成前可以继续使用旧版本。
+
 ## 2 核心对象模型
 
 系统更新以**更新管理对象** `/object/update/mgr`（纯控制对象）为核心载体，内部持有以下条目（**布局由 `update.api` 契约声明**）：
@@ -47,17 +60,18 @@
 1. 调用方向更新管理对象 `check` 条目写入检查请求；更新服务比对版本，返回可用更新列表。
 2. 调用方向 `apply` 条目写入目标更新；校验调用方 ACL 权限。
 3. 下载更新包 → `verify` 签名与完整性校验 → 失败则终止。
-4. 备份当前版本（供回滚）→ 安装更新（内核/服务/组件）。
+4. 将当前版本组件副本写入 `/system/component_store/rollback`（供回滚），并更新 `component_store/manifests` 清单 → 安装更新（内核/服务/组件）。
+   4.1 **内核部件更新**写入内核分区的**非活动槽**（A/B 双槽），校验通过后只改内核分区头的「活动槽」字段完成原子切换；失败保留原槽继续启动，不写半截镜像（`boot.md` 阶段 2）。
 5. 安装完成更新 `status`，写入审计日志（更新包、版本、执行者）。
-6. 涉及内核/服务的更新可能需要重启生效；更新服务标记待重启状态。
-7. **部件级更新（update_component）**：外部程序 / 用户可只更新**某一个单独的系统部件**——内核、合成器 / 窗口管理器、服务、系统应用等；只下载、校验、替换该部件，不触碰其他部件。
+6. 涉及内核/系统组件的更新写入**「待更新」标记**后重启，进入救援分区安全模式完成实际写入（1.1）；完成后再回主系统，不在主系统内替换正在运行的内核与服务。
+7. **部件级更新（update_component）**：外部程序 / 用户可只更新**某一个单独的系统部件**——内核、合成器 / 窗口管理器、服务、系统组件等；只下载、校验、替换该部件，不触碰其他部件。
 8. 部件清单经 `components` 条目查询；更新前校验部件依赖（`deps`）与目标版本兼容（如服务依赖内核接口版本），不兼容拒绝。
 9. 部件级更新同样走签名校验与备份回滚；进度 / 完成 / 失败经部件级事件上报（`update_progress` / `component_updated` / `component_failed`）。
 
 ## 4 回滚流程
 
 1. 更新安装失败或启动异常：更新服务按 `rollback_rules` 策略触发回滚。
-2. 回滚恢复更新前备份版本，验证系统可运行。
+2. 回滚从 `/system/component_store/rollback` 取更新前组件副本，恢复并验证系统可运行；用户数据回滚走 `/system/backup/`，二者分离。
 3. 回滚操作同样写入审计日志。
 
 ## 5 容错与安全
@@ -74,9 +88,10 @@
 3. **process.md**：安装脚本以子进程执行，遵循进程生命周期。
 4. **fs.md**：更新包落盘遵循 `/system/update` 目录树。
 5. **log.md**：更新/回滚/校验失败写入审计日志。
-6. **boot.md**：涉及内核/服务的更新需重启生效。
-7. **pkg.md**：系统更新与软件包升级协同。
-8. **.api.md**：系统更新对外接口经 `update.api` 契约与桥接层。
+6. **boot.md**：检测到「待更新」标记时，重启直接进入救援环境并默认启动安装程序执行更新（1.1）。
+7. **recovery.md**：更新在救援分区安全模式中执行，安装程序具备目标磁盘写权限；失败修复由 RE 工具集承担。
+8. **pkg.md**：系统更新与软件包升级协同。
+9. **.api.md**：系统更新对外接口经 `update.api` 契约与桥接层。
 
 ## 7 容错总结
 
@@ -95,7 +110,7 @@
 version = 1.0
 # 绑定目标子系统标识
 target = update
-env = python
+env = native
 exec = /system/update/update_service
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -113,18 +128,12 @@ update: status { } /internal/update/status
 update: available { } /internal/update/available
 update: components { } /internal/update/components
 
-# ---- 可写控制条目：转换代码为Python，实现更新操作 ----
-update: check {
-    return self.check_update()
-} /internal/update/check
-update: apply {
-    if not self.verify_sig(pkg_path):
-        raise PermissionError("签名校验失败")
-    self.apply(pkg_path)
-} /internal/update/apply
-update: rollback { self.rollback(version) } /internal/update/rollback
-update: update_component { self.update_component(component) } /internal/update/ctl/update_component
-update: cancel { self.cancel() } /internal/update/ctl/cancel
+# ---- 可写控制条目：转换 DLLO 实现更新操作 ----
+update: check { /system/userland/runtime_libs/api/update_conv.dllo!check } /internal/update/check
+update: apply { /system/userland/runtime_libs/api/update_conv.dllo!apply } /internal/update/apply
+update: rollback { /system/userland/runtime_libs/api/update_conv.dllo!rollback } /internal/update/rollback
+update: update_component { /system/userland/runtime_libs/api/update_conv.dllo!update_component } /internal/update/ctl/update_component
+update: cancel { /system/userland/runtime_libs/api/update_conv.dllo!cancel } /internal/update/ctl/cancel
 
 # ---- 对外可监听标准事件（保持原规范） ----
 EVENT:
@@ -152,7 +161,7 @@ ACL_OVERRIDE:
 契约要点：
 
 1. 外部程序仅能访问 `/system/api/update` 标准虚拟对象，禁止直连更新管理对象内部条目。
-2. `apply` 接口经 Python 转换代码先执行签名校验，失败直接拒绝。
+2. `apply` 接口经转换 DLLO先执行签名校验，失败直接拒绝。
 3. 事件仅封装契约声明的标准参数；更新可用/完成/失败/回滚事件供系统管理工具监听。
 4. 主版本变更代表接口不兼容；内部实现可任意重构，只要版本号不变，外部无感知。
 5. `components` / `update_component` / `cancel`：外部程序可查询部件清单并触发**单个系统部件**更新；部件更新同样经签名校验与依赖兼容校验（第 3 节）。

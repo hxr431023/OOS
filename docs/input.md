@@ -71,7 +71,7 @@
 # input.api 输入子系统对外接口契约
 version = 1.0
 target = input
-env = python
+env = native
 exec = /system/input/core
 internal_loc = map + symbol + register
 min_os_version = 1.0
@@ -86,21 +86,11 @@ input: pointer_pos { } /internal/input/pointer
 input: key_state { } /internal/input/keys
 
 # ---- 可写控制条目：抓取 / 注入 / IME 接入 ----
-input: input_grab {
-    return self.input_grab(win, dev_mask)
-} /internal/input/grab
-input: input_release {
-    return self.input_release(win)
-} /internal/input/release
-input: input_inject {
-    return self.input_inject(ev)
-} /internal/input/inject
-input: ime_attach {
-    return self.ime_attach(ime_id)
-} /internal/input/ime
-input: ime_detach {
-    return self.ime_detach()
-} /internal/input/ime_detach
+input: input_grab { /system/userland/runtime_libs/api/input_conv.dllo!input_grab } /internal/input/grab
+input: input_release { /system/userland/runtime_libs/api/input_conv.dllo!input_release } /internal/input/release
+input: input_inject { /system/userland/runtime_libs/api/input_conv.dllo!input_inject } /internal/input/inject
+input: ime_attach { /system/userland/runtime_libs/api/input_conv.dllo!ime_attach } /internal/input/ime
+input: ime_detach { /system/userland/runtime_libs/api/input_conv.dllo!ime_detach } /internal/input/ime_detach
 
 # ---- 对外可监听标准事件 ----
 EVENT:

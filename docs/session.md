@@ -75,7 +75,7 @@
 # session.api 会话与登录对外接口契约
 version = 1.0
 target = session
-env = python
+env = native
 exec = /system/desktop/session/session_mgr
 internal_loc = map + symbol + register
 min_os_version = 1.0
@@ -89,21 +89,11 @@ session: session_list { } /internal/session/list
 session: current_session { } /internal/session/current
 
 # ---- 可写控制条目：会话生命周期管理 ----
-session: session_login {
-    return self.session_login(user, cred)
-} /internal/session/login
-session: session_logout {
-    return self.session_logout()
-} /internal/session/logout
-session: session_lock {
-    return self.session_lock()
-} /internal/session/lock
-session: session_unlock {
-    return self.session_unlock(cred)
-} /internal/session/unlock
-session: session_switch {
-    return self.session_switch(session_id)
-} /internal/session/switch
+session: session_login { /system/userland/runtime_libs/api/session_conv.dllo!session_login } /internal/session/login
+session: session_logout { /system/userland/runtime_libs/api/session_conv.dllo!session_logout } /internal/session/logout
+session: session_lock { /system/userland/runtime_libs/api/session_conv.dllo!session_lock } /internal/session/lock
+session: session_unlock { /system/userland/runtime_libs/api/session_conv.dllo!session_unlock } /internal/session/unlock
+session: session_switch { /system/userland/runtime_libs/api/session_conv.dllo!session_switch } /internal/session/switch
 
 # ---- 对外可监听标准事件 ----
 EVENT:

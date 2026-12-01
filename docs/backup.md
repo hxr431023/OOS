@@ -8,7 +8,8 @@
 > 2. Ring1/Ring2 闲置；备份/还原操作受 `acl.md` 权限管控；敏感操作写入审计日志（`log.md`）。
 > 3. **条目不在此文档硬编码**：备份还原对外条目的集合、命名、权限由 `backup.api` 契约文件声明，经 `.api` 桥接层加载；本文档只定义备份还原的行为语义，契约全文见第 7 节。
 > 4. 对应目录树 `/system/backup/`：`backup_daemon`（备份后台守护进程）、`restore_tools`（系统还原工具集）、`rules`（增量/全量备份策略）、`config`（备份保留周期配置）。
-> 5. 依赖：`os.md`、`acl.md`、`fs.md`、`log.md`、`storage.md`、`security.md`、`.api.md`。
+> 5. 系统组件级备份与回退由 `/system/component_store/`（类 WinSxS）承担，与用户数据备份分离，见 1.1 节。
+> 6. 依赖：`os.md`、`acl.md`、`fs.md`、`log.md`、`storage.md`、`security.md`、`update.md`、`.api.md`。
 
 ## 术语
 
@@ -28,6 +29,13 @@
 3. 提供还原点与系统还原能力；
 4. 备份保留周期管理与轮换；
 5. 备份/还原事件审计留痕。
+
+### 1.1 与组件存储的分工
+
+1. `/system/component_store/`：系统组件存储（类 Windows WinSxS）——保存系统组件副本、还原点索引、可回退版本、组件清单与签名；由更新服务维护，见 `update.md`。
+2. `/system/backup/`：用户数据与系统状态备份——全量/增量备份、还原点、保留周期轮换；由 `backup_daemon` 维护。
+3. **系统更新失败回滚只从 `component_store/rollback` 取旧组件**；用户数据还原走 `backup`，二者不混用、不互相覆盖。
+4. `component_store/backup_points` 只保存系统状态还原点索引；用户文件还原点仍由 `backup` 管理。
 
 ## 2 核心对象模型
 
@@ -83,7 +91,7 @@
 version = 1.0
 # 绑定目标子系统标识
 target = backup
-env = python
+env = native
 exec = /system/backup/backup_daemon
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -100,16 +108,10 @@ object /system/api/backup backup
 backup: status { } /internal/backup/status
 backup: list_points { } /internal/backup/points
 
-# ---- 可写控制条目：转换代码为Python，实现备份还原操作 ----
-backup: backup {
-    self.backup(backup_type, target)
-} /internal/backup/run
-backup: restore {
-    if not self.verify_point(point_id):
-        raise ValueError("还原点无效")
-    self.restore(point_id, target)
-} /internal/backup/restore
-backup: set_policy { self.set_policy(policy) } /internal/backup/policy
+# ---- 可写控制条目：转换 DLLO 实现备份还原操作 ----
+backup: backup { /system/userland/runtime_libs/api/backup_conv.dllo!backup } /internal/backup/run
+backup: restore { /system/userland/runtime_libs/api/backup_conv.dllo!restore } /internal/backup/restore
+backup: set_policy { /system/userland/runtime_libs/api/backup_conv.dllo!set_policy } /internal/backup/policy
 
 # ---- 对外可监听标准事件（保持原规范） ----
 EVENT:
@@ -131,7 +133,7 @@ ACL_OVERRIDE:
 契约要点：
 
 1. 外部程序仅能访问 `/system/api/backup` 标准虚拟对象，禁止直连备份管理对象内部条目。
-2. `restore` 接口经 Python 转换代码先校验还原点有效性，无效直接拒绝。
+2. `restore` 接口经转换 DLLO先校验还原点有效性，无效直接拒绝。
 3. 事件仅封装契约声明的标准参数；备份/还原完成与失败事件供管理工具监听。
 4. 主版本变更代表接口不兼容；内部实现可任意重构，只要版本号不变，外部无感知。
 

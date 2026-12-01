@@ -90,7 +90,7 @@
 version = 1.0
 # 绑定目标子系统标识
 target = audio
-env = python
+env = native
 exec = /system/userland/services/daemons
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -107,19 +107,11 @@ object /system/api/audio audio
 audio: info { } /internal/audio/info
 audio: record { } /internal/audio/record
 
-# ---- 可写控制条目：转换代码为Python，实现音频控制 ----
-audio: play {
-    self.play(dev_id, pcm_data)
-} /internal/audio/play
-audio: set_volume {
-    if not 0.0 <= volume <= 1.0:
-        raise ValueError("音量越界")
-    self.set_volume(dev_id, volume)
-} /internal/audio/ctl/volume
-audio: set_format {
-    self.set_format(dev_id, rate, depth, channels)
-} /internal/audio/ctl/format
-audio: set_mute { self.set_mute(dev_id, muted) } /internal/audio/ctl/mute
+# ---- 可写控制条目：转换 DLLO 实现音频控制 ----
+audio: play { /system/userland/runtime_libs/api/audio_conv.dllo!play } /internal/audio/play
+audio: set_volume { /system/userland/runtime_libs/api/audio_conv.dllo!set_volume } /internal/audio/ctl/volume
+audio: set_format { /system/userland/runtime_libs/api/audio_conv.dllo!set_format } /internal/audio/ctl/format
+audio: set_mute { /system/userland/runtime_libs/api/audio_conv.dllo!set_mute } /internal/audio/ctl/mute
 
 # ---- 对外可监听标准事件（保持原规范） ----
 EVENT:
@@ -140,7 +132,7 @@ ACL_OVERRIDE:
 契约要点：
 
 1. 外部程序仅能访问 `/system/api/audio` 标准虚拟对象，禁止直连音频设备对象内部条目。
-2. `set_volume` 接口经 Python 转换代码校验音量区间（0.0~1.0），越界拒绝。
+2. `set_volume` 接口经转换 DLLO校验音量区间（0.0~1.0），越界拒绝。
 3. 事件仅封装契约声明的标准参数；设备接入/移除/错误事件供音频服务监听。
 4. 主版本变更代表接口不兼容；内部实现可任意重构，只要版本号不变，外部无感知。
 

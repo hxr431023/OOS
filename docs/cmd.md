@@ -7,7 +7,7 @@
 > 1. 完全基于 `os.md` 内核对象‑条目模型；命令执行统一抽象为**纯控制对象**，不挂载 VFS，仅原生对象通路访问。
 > 2. Ring1/Ring2 闲置；命令执行受 `acl.md` 两级 ACL 管控；审计对接 `log.md`；进程上下文对接 `process.md`。
 > 3. **条目不在此文档硬编码**：命令子系统对外条目的集合、命名、权限由 `cmd.api` 契约文件声明，经 `.api` 桥接层加载进对象管理器；本文档只定义命令子系统的行为语义，契约全文见第 8 节。
-> 4. 命令子系统对应 `/system/cmd` 目录树：`terminal`（图形终端）、`builtin_cmds`（内置命令）、`tools`（命令行工具集）、`script_interp`（脚本解释器）、`config`（终端配色/别名）、`scripts`（系统脚本）。
+> 4. 命令子系统对应 `/system/cmd` 目录树：`terminal`（命令终端）、`builtin_cmds`（内置命令）、`tools`（命令行工具集）、`script_interp`（脚本解释器）、`config`（终端配色/别名）、`scripts`（系统脚本）。
 > 5. 依赖：`os.md`、`acl.md`、`process.md`、`fs.md`、`log.md`、`.api.md`、`boot.md`。
 
 ## 术语
@@ -19,8 +19,20 @@
 | 命令行工具 | 独立可执行的命令程序，位于 `/system/cmd/tools` 或用户路径 |
 | 脚本 | 由脚本解释器解释执行的命令序列文件 |
 | 命令执行对象 | 一次命令执行对应的纯控制对象 `/object/cmd/exec`，承载命令下发、输出回收 |
+| 命令终端 | 用户态命令终端程序 `/system/cmd/terminal`，负责输入、输出展示与历史记录，不直接执行命令 |
 | 输出流 | 命令执行产生的标准输出（stdout）与标准错误（stderr） |
 | 退出码 | 命令执行结束返回的状态码，0 表示成功，非 0 表示失败/异常 |
+
+## 0 分层定位
+
+命令能力自底向上分三层，职责与运行位置严格分离：
+
+1. **GPU 支持**：内核扩展模块（`kernel/modules/gpu`），提供图形与计算加速；属于**可关闭模块**，关闭后回退基础 framebuffer / CPU 渲染（`kernel.md` 第 2 节）。
+2. **命令行支持服务**：用户态服务（`userland/services/cmd_support.service`），以 root 身份运行，承载命令执行对象后端、内置命令注册、脚本解释器托管与命令白名单校验（`service.md` 第 1.1 节）。
+3. **命令终端**：用户态程序（`/system/cmd/terminal`），只负责输入采集、输出渲染与历史记录，通过命令执行对象下发命令，不直接调用内核或服务内部逻辑。
+
+> 
+> 分层原则：GPU 加速放内核扩展模块换取性能；命令能力编排放用户态服务便于隔离与重启；命令终端只做界面，崩溃不影响命令执行对象。命令行支持服务与命令终端均**不得上移到微内核或内核扩展模块**；归属登记以 `os.md` 第 5 小节为准。
 
 ## 1 命令执行模型
 
@@ -43,15 +55,15 @@
 5. 调用方读取输出与退出码，完成本次命令执行。
 
 > 
-> 命令执行过程不依赖图形终端存在：无终端时同样可以经脚本解释器或 API 路径执行。
+> 命令执行过程不依赖命令终端存在：无命令终端时同样可以经脚本解释器或 API 路径执行。
 
 ## 3 三条执行路径
 
 命令子系统提供三条等价执行路径，底层共用同一命令执行对象：
 
-### 3.1 图形终端（用户交互）
+### 3.1 命令终端（用户交互）
 
-1. `/system/cmd/terminal` 为图形终端程序，运行于 Ring3 用户态。
+1. `/system/cmd/terminal` 为**命令终端**程序，运行于 Ring3 用户态；不再使用「命令提示符」「图形终端」等旧称。
 2. 用户在终端输入命令，终端将命令写入命令执行对象 `exec` 条目。
 3. 终端监听 `output` 条目与 `cmd_done` 事件，实时展示输出与提示符。
 4. 终端配色、别名、历史记录配置存放于 `/system/cmd/config`，启动时加载。
@@ -87,6 +99,7 @@
 1. 命令执行子进程崩溃：按 `process.md` 第 7 节流程自动回收，不影响命令执行对象本身。
 2. 调用方进程（终端/脚本解释器/API 调用方）消亡：内核自动关闭其对命令执行对象的句柄，递减引用计数。
 3. 命令执行对象为全局常驻对象，引用计数归零仅代表无调用方，不销毁对象本身。
+4. 命令终端崩溃（UI 通道失效）按 `crash.md` 显示**蓝屏**，必须重启恢复、来不及休眠；命令终端崩溃并叠加其他拖累、拖垮系统时显示**黑屏**（最严重）。命令执行对象与命令行支持服务不受影响。
 
 ## 7 与各子系统对接
 
@@ -108,7 +121,7 @@
 version = 1.0
 # 绑定目标子系统标识
 target = cmd
-env = python
+env = native
 exec = /system/cmd/terminal
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -126,12 +139,8 @@ cmd: output { } /internal/cmd/output
 cmd: exit_code { } /internal/cmd/exit_code
 cmd: last_job_id { } /internal/cmd/job_id
 
-# ---- 可写控制条目：转换代码为Python，实现命令校验与下发 ----
-cmd: exec {
-    if not self.check_command(command):
-        raise PermissionError("命令不在白名单")
-    self.exec(command, args, env, cwd)
-} /internal/cmd/exec
+# ---- 可写控制条目：转换 DLLO 实现命令校验与下发 ----
+cmd: exec { /system/userland/runtime_libs/api/cmd_conv.dllo!exec } /internal/cmd/exec
 
 # ---- 对外可监听标准事件（保持原规范） ----
 EVENT:
@@ -150,7 +159,7 @@ ACL_OVERRIDE:
 契约要点：
 
 1. 外部程序仅能访问 `/system/api/cmd` 标准虚拟对象，禁止直连命令执行对象内部条目。
-2. `exec` 接口经 Python 转换代码执行命令白名单校验；越权命令直接拒绝并触发 `cmd_rejected` 事件。
+2. `exec` 接口经转换 DLLO执行命令白名单校验；越权命令直接拒绝并触发 `cmd_rejected` 事件。
 3. 事件仅封装契约声明的标准参数，内部私有字段全部剥离。
 4. 主版本变更代表接口不兼容；内部私有路径可任意重构，只要版本号不变，外部无感知。
 5. 程序自动化调用命令的标准路径：写 `exec` → 等 `cmd_done` → 读 `output` / `exit_code`。

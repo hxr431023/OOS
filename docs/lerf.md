@@ -107,7 +107,7 @@
 version = 1.0
 # 绑定目标子系统标识
 target = lerf
-env = python
+env = native
 exec = /system/media/fonts/font_loader
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -123,17 +123,9 @@ object /system/api/lerf lerf
 # ---- 只读条目：无转换逻辑使用空大括号 {}，直接透传内部数据 ----
 lerf: loaded_lang { } /internal/lerf/lang
 
-# ---- 可写控制条目：转换代码为Python，实现语言加载与回退 ----
-lerf: load {
-    self.load(lang)
-} /internal/lerf/load
-lerf: fallback {
-    # 按回退链尝试：系统语言 → en → 轮流
-    while not self.try_next():
-        pass
-    if self.all_broken():
-        raise RuntimeError("所有语言文件均已损坏")
-} /internal/lerf/fallback
+# ---- 可写控制条目：转换 DLLO 实现语言加载与回退 ----
+lerf: load { /system/userland/runtime_libs/api/lerf_conv.dllo!load } /internal/lerf/load
+lerf: fallback { /system/userland/runtime_libs/api/lerf_conv.dllo!fallback } /internal/lerf/fallback
 
 # ---- 对外可监听标准事件（保持原规范） ----
 EVENT:
@@ -154,7 +146,7 @@ ACL_OVERRIDE:
 契约要点：
 
 1. 外部程序仅能访问 `/system/api/lerf` 标准虚拟对象，禁止直连语言文件内部。
-2. `fallback` 经 Python 转换代码实现第 8 节语言回退链；全部损坏时抛错并触发 `lang_all_broken` 事件。
+2. `fallback` 经转换 DLLO实现第 8 节语言回退链；全部损坏时抛错并触发 `lang_all_broken` 事件。
 3. 事件仅封装契约声明的标准参数；语言加载、回退、全部损坏事件供应用监听。
 4. 主版本变更代表接口不兼容；内部实现可任意重构，只要版本号不变，外部无感知。
 

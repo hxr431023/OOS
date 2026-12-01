@@ -7,7 +7,7 @@
 > 1. 完全基于 `os.md` 内核对象‑条目模型；摄像头为**系统唯一使用摄像头硬件的应用**，运行于 Ring3，功能：拍照 + 录像（拍视频）+ 取景预览。
 > 2. Ring1/Ring2 闲置；摄像头访问受 `acl.md` 权限管控；拍照 / 录像涉隐私，访问经 `security.md` 授权与审计。
 > 3. **条目不在此文档硬编码**：摄像头对外条目的集合、命名、权限由 `cam.api` 契约文件声明，经 `.api` 桥接层加载；本文档只定义摄像头的行为语义，契约全文见第 7 节。
-> 4. 对应目录树 `/system/SystemApps/cam/`：应用主程序、拍照组件、录像组件、配置。
+> 4. 对应目录树 `/system/apps/cam/`：应用主程序、拍照组件、录像组件、配置。
 > 5. 摄像头为硬件 IO 流对象，经 `hardware_svc.md` / `external_dev.md` 接入；照片 / 视频保存经 `fs.md`；视频文件可由视频应用（`video.md`）播放。
 > 6. 依赖：`os.md`、`acl.md`、`fs.md`、`process.md`、`hardware_svc.md`、`external_dev.md`、`ui.md`、`media.md`、`video.md`、`img.md`、`security.md`、`log.md`、`pkg.md`、`.api.md`。
 
@@ -23,7 +23,7 @@
 
 ## 1 定位与功能
 
-摄像头为**系统唯一使用摄像头硬件的应用**（`/system/SystemApps/cam/cam_app`），承担：
+摄像头为**系统唯一使用摄像头硬件的应用**（`/system/apps/cam/cam_app`），承担：
 
 1. **拍照**：采集摄像头一帧图像，保存为照片（可交给图片应用 `img.md` 编辑）。
 2. **录像（拍视频）**：采集摄像头视频流，保存为视频文件（可由视频应用 `video.md` 播放）。
@@ -80,8 +80,8 @@
 version = 1.0
 # 绑定目标子系统标识
 target = cam
-env = python
-exec = /system/SystemApps/cam/cam_app
+env = native
+exec = /system/apps/cam/cam_app
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
 min_os_version = 1.0
@@ -99,12 +99,12 @@ cam: mode { } /internal/cam/mode
 cam: resolution { } /internal/cam/resolution
 cam: last_capture { } /internal/cam/last
 
-# ---- 可写控制条目：转换代码为Python，实现自动化控制 ----
-cam: open_camera { return self.open() } /internal/cam/open
-cam: capture_photo { return self.capture() } /internal/cam/photo
-cam: start_record { return self.start_record() } /internal/cam/rec_start
-cam: stop_record { return self.stop_record() } /internal/cam/rec_stop
-cam: close_camera { return self.close() } /internal/cam/close
+# ---- 可写控制条目：转换 DLLO 实现自动化控制 ----
+cam: open_camera { /system/userland/runtime_libs/api/cam_conv.dllo!open_camera } /internal/cam/open
+cam: capture_photo { /system/userland/runtime_libs/api/cam_conv.dllo!capture_photo } /internal/cam/photo
+cam: start_record { /system/userland/runtime_libs/api/cam_conv.dllo!start_record } /internal/cam/rec_start
+cam: stop_record { /system/userland/runtime_libs/api/cam_conv.dllo!stop_record } /internal/cam/rec_stop
+cam: close_camera { /system/userland/runtime_libs/api/cam_conv.dllo!close_camera } /internal/cam/close
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:

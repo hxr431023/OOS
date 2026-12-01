@@ -107,7 +107,7 @@
 version = 1.0
 # 绑定目标子系统标识
 target = net
-env = python
+env = native
 exec = /system/network/net_daemon
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -129,11 +129,11 @@ net: state { } /internal/net/state
 net: rx_bytes { } /internal/net/rx_bytes
 net: tx_bytes { } /internal/net/tx_bytes
 
-# ---- 可写控制条目：转换代码为Python，实现自动化控制 ----
-net: connect { return self.connect(addr, port) } /internal/net/connect
-net: listen { return self.listen(port) } /internal/net/listen
-net: close { return self.close() } /internal/net/close
-net: bind { return self.bind(addr, port) } /internal/net/bind
+# ---- 可写控制条目：转换 DLLO 实现自动化控制 ----
+net: connect { /system/userland/runtime_libs/api/net_conv.dllo!connect } /internal/net/connect
+net: listen { /system/userland/runtime_libs/api/net_conv.dllo!listen } /internal/net/listen
+net: close { /system/userland/runtime_libs/api/net_conv.dllo!close } /internal/net/close
+net: bind { /system/userland/runtime_libs/api/net_conv.dllo!bind } /internal/net/bind
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:

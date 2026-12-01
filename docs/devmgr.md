@@ -65,7 +65,7 @@
 version = 1.0
 # 绑定目标子系统标识
 target = devmgr
-env = python
+env = native
 exec = /system/devmgr/manager
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -83,14 +83,10 @@ devmgr: devices { } /internal/devmgr/devices
 devmgr: services { } /internal/devmgr/services
 devmgr: match_rules { } /internal/devmgr/match_rules
 
-# ---- 可写控制条目：转换代码为Python，实现设备管理 ----
-devmgr: scan { return self.scan() } /internal/devmgr/scan
-devmgr: bind_service {
-    self.bind(dev_id, service)
-} /internal/devmgr/bind
-devmgr: set_rule {
-    self.set_rule(rule)
-} /internal/devmgr/match/rule
+# ---- 可写控制条目：转换 DLLO 实现设备管理 ----
+devmgr: scan { /system/userland/runtime_libs/api/devmgr_conv.dllo!scan } /internal/devmgr/scan
+devmgr: bind_service { /system/userland/runtime_libs/api/devmgr_conv.dllo!bind_service } /internal/devmgr/bind
+devmgr: set_rule { /system/userland/runtime_libs/api/devmgr_conv.dllo!set_rule } /internal/devmgr/match/rule
 
 # ---- 对外可监听标准事件（保持原规范） ----
 EVENT:

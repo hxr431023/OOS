@@ -121,7 +121,7 @@ TMMF 资源对外接口统一由以下契约文件声明，文件存放于 `/sys
 version = 1.0
 # 绑定目标子系统标识
 target = tmmf
-env = python
+env = native
 exec = /system/media/fonts/font_loader
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -137,16 +137,10 @@ object /system/api/tmmf tmmf
 # ---- 只读条目：无转换逻辑使用空大括号 {}，直接透传内部数据 ----
 tmmf: loaded_res { } /internal/tmmf/res
 
-# ---- 可写控制条目：转换代码为Python，实现资源加载与文本查询 ----
-tmmf: load {
-    self.load(path)
-} /internal/tmmf/load
-tmmf: get_text {
-    return self.get_text(tag)
-} /internal/tmmf/text
-tmmf: dialog_get {
-    return self.dialog_get(id)
-} /internal/tmmf/dialog
+# ---- 可写控制条目：转换 DLLO 实现资源加载与文本查询 ----
+tmmf: load { /system/userland/runtime_libs/api/tmmf_conv.dllo!load } /internal/tmmf/load
+tmmf: get_text { /system/userland/runtime_libs/api/tmmf_conv.dllo!get_text } /internal/tmmf/text
+tmmf: dialog_get { /system/userland/runtime_libs/api/tmmf_conv.dllo!dialog_get } /internal/tmmf/dialog
 
 # ---- 对外可监听标准事件 ----
 EVENT:

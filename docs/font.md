@@ -124,7 +124,7 @@
 version = 1.0
 # 绑定目标子系统标识
 target = font
-env = python
+env = native
 exec = /system/media/fonts/font_loader
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -142,16 +142,10 @@ font: formats { } /internal/font/formats
 font: list { } /internal/font/list
 font: resmap { } /internal/font/resmap
 
-# ---- 可写控制条目：转换代码为Python，实现字体加载与渲染 ----
-font: load {
-    return self.load(font_id)
-} /internal/font/load
-font: render_text {
-    return self.render(text, font_id, size)
-} /internal/font/render
-font: resolve {
-    return self.resolve(seq, font_id)
-} /internal/font/resolve
+# ---- 可写控制条目：转换 DLLO 实现字体加载与渲染 ----
+font: load { /system/userland/runtime_libs/api/font_conv.dllo!load } /internal/font/load
+font: render_text { /system/userland/runtime_libs/api/font_conv.dllo!render_text } /internal/font/render
+font: resolve { /system/userland/runtime_libs/api/font_conv.dllo!resolve } /internal/font/resolve
 
 # ---- 对外可监听标准事件（保持原规范） ----
 EVENT:
@@ -170,7 +164,7 @@ ACL_OVERRIDE:
 
 1. 外部程序仅能访问 `/system/api/font` 标准虚拟对象，禁止直连字体文件内部。
 2. `resmap` 透传字体资源映射表（序号、字体标识、位置、格式）；`resolve` 按序号 / 字体标识解析单个字体资源的**位置与格式**。
-3. `render_text` 经 Python 转换代码调用字符映射器取字形并栅格化渲染，返回统一字形 / 位图数据。
+3. `render_text` 经转换 DLLO调用字符映射器取字形并栅格化渲染，返回统一字形 / 位图数据。
 4. 事件仅封装契约声明的标准参数；字体加载事件供统计与审计。
 5. 主版本变更代表接口不兼容；内部实现可任意重构，只要版本号不变，外部无感知。
 

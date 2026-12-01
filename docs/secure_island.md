@@ -79,7 +79,7 @@
 # secure_island.api 安全岛与 TPM 2.0 对外接口契约
 version = 1.0
 target = secure_island
-env = python
+env = native
 exec = /system/security/island/island_svc
 internal_loc = map + symbol + register
 min_os_version = 1.0
@@ -95,24 +95,12 @@ secure_island: island_status { } /internal/island/status
 secure_island: key_list { } /internal/island/keys
 
 # ---- 可写控制条目（全部仅 aux_system） ----
-secure_island: island_seal {
-    return self.island_seal(data, policy)
-} /internal/island/seal
-secure_island: island_unseal {
-    return self.island_unseal(handle)
-} /internal/island/unseal
-secure_island: island_store {
-    return self.island_store(kind, blob)
-} /internal/island/store
-secure_island: island_load {
-    return self.island_load(kind)
-} /internal/island/load
-secure_island: island_wipe {
-    return self.island_wipe(confirm)
-} /internal/island/wipe
-secure_island: island_attest {
-    return self.island_attest(challenge)
-} /internal/island/attest
+secure_island: island_seal { /system/userland/runtime_libs/api/secure_island_conv.dllo!island_seal } /internal/island/seal
+secure_island: island_unseal { /system/userland/runtime_libs/api/secure_island_conv.dllo!island_unseal } /internal/island/unseal
+secure_island: island_store { /system/userland/runtime_libs/api/secure_island_conv.dllo!island_store } /internal/island/store
+secure_island: island_load { /system/userland/runtime_libs/api/secure_island_conv.dllo!island_load } /internal/island/load
+secure_island: island_wipe { /system/userland/runtime_libs/api/secure_island_conv.dllo!island_wipe } /internal/island/wipe
+secure_island: island_attest { /system/userland/runtime_libs/api/secure_island_conv.dllo!island_attest } /internal/island/attest
 
 # ---- 对外可监听标准事件 ----
 EVENT:

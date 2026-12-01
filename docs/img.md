@@ -8,7 +8,7 @@
 > 2. **摄像头拍照 / 录像已分离为独立摄像头应用（`cam.md`）**，本应用不再使用摄像头硬件。
 > 3. Ring1/Ring2 闲置；图片读写受 `acl.md` 权限管控；截屏内容涉敏感信息，访问经 `security.md` 授权与审计。
 > 4. **条目不在此文档硬编码**：截屏与图片对外条目的集合、命名、权限由 `img.api` 契约文件声明，经 `.api` 桥接层加载；本文档只定义截屏与图片的行为语义，契约全文见第 7 节。
-> 5. 对应目录树 `/system/SystemApps/img/`：截屏与图片应用主程序、截图组件、滤镜/处理库、配置。
+> 5. 对应目录树 `/system/apps/img/`：截屏与图片应用主程序、截图组件、滤镜/处理库、配置。
 > 6. 截图经 `ui.md` 合成器统一抓取（普通应用不能直接访问硬件帧缓冲）；图片格式解码/编码复用 `media.md` 解码库。
 > 7. 依赖：`os.md`、`acl.md`、`fs.md`、`process.md`、`ui.md`、`media.md`、`filemgr.md`、`security.md`、`log.md`、`.api.md`。
 
@@ -23,7 +23,7 @@
 
 ## 1 定位与功能
 
-截屏与图片为**系统唯一自带的图片应用**（`/system/SystemApps/img/img_app`），承担三类功能：
+截屏与图片为**系统唯一自带的图片应用**（`/system/apps/img/img_app`），承担三类功能：
 
 1. **截屏**：全屏截图、区域截图、指定窗口截图，保存为图片。
 2. **打开图片**：打开常见图片格式（PNG / JPEG / BMP / GIF / WebP 等）查看。
@@ -83,8 +83,8 @@
 version = 1.0
 # 绑定目标子系统标识
 target = img.capture
-env = python
-exec = /system/SystemApps/img/img_app
+env = native
+exec = /system/apps/img/img_app
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
 min_os_version = 1.0
@@ -101,10 +101,10 @@ img_capture: mode { } /internal/capture/mode
 img_capture: last_shot { } /internal/capture/last
 img_capture: status { } /internal/capture/state
 
-# ---- 可写控制条目：转换代码为Python，实现自动化控制 ----
-img_capture: capture_full { return self.capture_full() } /internal/capture/full
-img_capture: capture_region { return self.capture_region(rect) } /internal/capture/region
-img_capture: capture_window { return self.capture_window(win_id) } /internal/capture/window
+# ---- 可写控制条目：转换 DLLO 实现自动化控制 ----
+img_capture: capture_full { /system/userland/runtime_libs/api/img_capture_conv.dllo!capture_full } /internal/capture/full
+img_capture: capture_region { /system/userland/runtime_libs/api/img_capture_conv.dllo!capture_region } /internal/capture/region
+img_capture: capture_window { /system/userland/runtime_libs/api/img_capture_conv.dllo!capture_window } /internal/capture/window
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:
@@ -126,8 +126,8 @@ ACL_OVERRIDE:
 version = 1.0
 # 绑定目标子系统标识
 target = img.app
-env = python
-exec = /system/SystemApps/img/img_app
+env = native
+exec = /system/apps/img/img_app
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
 min_os_version = 1.0
@@ -143,13 +143,13 @@ object /system/api/img/app img_app
 img_app: open_file { } /internal/app/file
 img_app: status { } /internal/app/state
 
-# ---- 可写控制条目：转换代码为Python，实现自动化控制 ----
-img_app: open { return self.open(path) } /internal/app/open
-img_app: save { return self.save(path) } /internal/app/save
-img_app: undo { return self.undo() } /internal/app/undo
-img_app: apply_filter { return self.apply_filter(filter) } /internal/app/filter
-img_app: crop { return self.crop(rect) } /internal/app/crop
-img_app: scale { return self.scale(w, h) } /internal/app/scale
+# ---- 可写控制条目：转换 DLLO 实现自动化控制 ----
+img_app: open { /system/userland/runtime_libs/api/img_app_conv.dllo!open } /internal/app/open
+img_app: save { /system/userland/runtime_libs/api/img_app_conv.dllo!save } /internal/app/save
+img_app: undo { /system/userland/runtime_libs/api/img_app_conv.dllo!undo } /internal/app/undo
+img_app: apply_filter { /system/userland/runtime_libs/api/img_app_conv.dllo!apply_filter } /internal/app/filter
+img_app: crop { /system/userland/runtime_libs/api/img_app_conv.dllo!crop } /internal/app/crop
+img_app: scale { /system/userland/runtime_libs/api/img_app_conv.dllo!scale } /internal/app/scale
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:

@@ -206,6 +206,8 @@
    - 共享内存 / 信号量 / 命名管道 / 域套接字 / 信号对象经「VFS 映射 + 对象 API」双通路，翻译 POSIX `shm_open` / `sem_wait` / `mkfifo` / `socket` / `kill` 等调用（详见 Linux 兼容层 POSIX 扩展接口）。
 5. **对接 storage.md**
    - 共享内存对象可选的持久化 / 文件映射由存储子系统承载；文件锁语义经对象条目级互斥实现。
+6. **对接 sandbox.md**
+   - IPC 是进程间唯一的数据通道；共享内存必须双方显式授权，句柄传递由内核复核 ACL，不产生提权（`sandbox.md` §3、§4）。
 
 ## 7 设计取舍
 
@@ -225,8 +227,8 @@ IPC 对外接口由 **9 个契约文件**声明，存放于 `/system/api/ipc/`�
 version = 1.0
 # 绑定目标子系统标识
 target = ipc.core
-# 转换代码运行环境
-env = python
+# 转换绑定运行环境（原生 DLLO）
+env = native
 # 所属可执行文件命名空间（IPC 核心：对象-条目承载与事件等待框架）
 exec = /system/ipc/core
 internal_loc = map + symbol + register
@@ -243,13 +245,9 @@ object /system/api/ipc/core ipc_core
 # ---- 只读条目：无转换逻辑使用空大括号 {}，直接透传内部数据 ----
 ipc_core: event_stat { } /internal/ipc/event/stat
 
-# ---- 可写控制条目：转换代码为Python，实现事件信号与等待 ----
-ipc_core: event_signal {
-    return self.event_signal(ev_id)
-} /internal/ipc/event/signal
-ipc_core: event_wait {
-    return self.event_wait(ev_id)
-} /internal/ipc/event/wait
+# ---- 可写控制条目：转换 DLLO 实现事件信号与等待 ----
+ipc_core: event_signal { /system/userland/runtime_libs/api/ipc_core_conv.dllo!event_signal } /internal/ipc/event/signal
+ipc_core: event_wait { /system/userland/runtime_libs/api/ipc_core_conv.dllo!event_wait } /internal/ipc/event/wait
 
 # ---- 对外可监听标准事件（IPC 对象生命周期） ----
 EVENT:
@@ -267,7 +265,7 @@ LIMIT_OVERRIDE:
 # ipc_mq.api 消息队列契约
 version = 1.0
 target = ipc.mq
-env = python
+env = native
 exec = /system/ipc/mq
 internal_loc = map + symbol + register
 min_os_version = 1.0
@@ -278,15 +276,9 @@ object /system/api/ipc/mq ipc_mq
 
 ipc_mq: mq_stat { } /internal/ipc/mq/stat
 
-ipc_mq: mq_create {
-    return self.mq_create(cfg)
-} /internal/ipc/mq/create
-ipc_mq: mq_send {
-    return self.mq_send(mq_id, msg)
-} /internal/ipc/mq/send
-ipc_mq: mq_recv {
-    return self.mq_recv(mq_id)
-} /internal/ipc/mq/recv
+ipc_mq: mq_create { /system/userland/runtime_libs/api/ipc_mq_conv.dllo!mq_create } /internal/ipc/mq/create
+ipc_mq: mq_send { /system/userland/runtime_libs/api/ipc_mq_conv.dllo!mq_send } /internal/ipc/mq/send
+ipc_mq: mq_recv { /system/userland/runtime_libs/api/ipc_mq_conv.dllo!mq_recv } /internal/ipc/mq/recv
 
 LIMIT_OVERRIDE:
     mq_send: 1000次/秒
@@ -301,7 +293,7 @@ ACL_OVERRIDE:
 # ipc_shm.api 共享内存契约
 version = 1.0
 target = ipc.shm
-env = python
+env = native
 exec = /system/ipc/shm
 internal_loc = map + symbol + register
 min_os_version = 1.0
@@ -312,18 +304,10 @@ object /system/api/ipc/shm ipc_shm
 
 ipc_shm: shm_stat { } /internal/ipc/shm/stat
 
-ipc_shm: shm_create {
-    return self.shm_create(cfg)
-} /internal/ipc/shm/create
-ipc_shm: shm_map {
-    return self.shm_map(shm_id, addr_hint)
-} /internal/ipc/shm/map
-ipc_shm: shm_unmap {
-    return self.shm_unmap(shm_id)
-} /internal/ipc/shm/unmap
-ipc_shm: shm_destroy {
-    return self.shm_destroy(shm_id)
-} /internal/ipc/shm/destroy
+ipc_shm: shm_create { /system/userland/runtime_libs/api/ipc_shm_conv.dllo!shm_create } /internal/ipc/shm/create
+ipc_shm: shm_map { /system/userland/runtime_libs/api/ipc_shm_conv.dllo!shm_map } /internal/ipc/shm/map
+ipc_shm: shm_unmap { /system/userland/runtime_libs/api/ipc_shm_conv.dllo!shm_unmap } /internal/ipc/shm/unmap
+ipc_shm: shm_destroy { /system/userland/runtime_libs/api/ipc_shm_conv.dllo!shm_destroy } /internal/ipc/shm/destroy
 
 EVENT:
     shm_created(shm_id: str) ｜ /internal/event/ipc_shm_create
@@ -336,7 +320,7 @@ EVENT:
 # ipc_sem.api 信号量契约
 version = 1.0
 target = ipc.sem
-env = python
+env = native
 exec = /system/ipc/sem
 internal_loc = map + symbol + register
 min_os_version = 1.0
@@ -347,18 +331,10 @@ object /system/api/ipc/sem ipc_sem
 
 ipc_sem: sem_stat { } /internal/ipc/sem/stat
 
-ipc_sem: sem_create {
-    return self.sem_create(cfg)
-} /internal/ipc/sem/create
-ipc_sem: sem_wait {
-    return self.sem_wait(sem_id)
-} /internal/ipc/sem/wait
-ipc_sem: sem_post {
-    return self.sem_post(sem_id)
-} /internal/ipc/sem/post
-ipc_sem: sem_destroy {
-    return self.sem_destroy(sem_id)
-} /internal/ipc/sem/destroy
+ipc_sem: sem_create { /system/userland/runtime_libs/api/ipc_sem_conv.dllo!sem_create } /internal/ipc/sem/create
+ipc_sem: sem_wait { /system/userland/runtime_libs/api/ipc_sem_conv.dllo!sem_wait } /internal/ipc/sem/wait
+ipc_sem: sem_post { /system/userland/runtime_libs/api/ipc_sem_conv.dllo!sem_post } /internal/ipc/sem/post
+ipc_sem: sem_destroy { /system/userland/runtime_libs/api/ipc_sem_conv.dllo!sem_destroy } /internal/ipc/sem/destroy
 
 EVENT:
     sem_created(sem_id: str) ｜ /internal/event/ipc_sem_create
@@ -374,7 +350,7 @@ LIMIT_OVERRIDE:
 # ipc_fifo.api 命名管道契约
 version = 1.0
 target = ipc.fifo
-env = python
+env = native
 exec = /system/ipc/fifo
 internal_loc = map + symbol + register
 min_os_version = 1.0
@@ -383,15 +359,9 @@ global_limit = 200次/秒
 
 object /system/api/ipc/fifo ipc_fifo
 
-ipc_fifo: fifo_open {
-    return self.fifo_open(name, mode)
-} /internal/ipc/fifo/open
-ipc_fifo: fifo_write {
-    return self.fifo_write(fd, data)
-} /internal/ipc/fifo/write
-ipc_fifo: fifo_read {
-    return self.fifo_read(fd)
-} /internal/ipc/fifo/read
+ipc_fifo: fifo_open { /system/userland/runtime_libs/api/ipc_fifo_conv.dllo!fifo_open } /internal/ipc/fifo/open
+ipc_fifo: fifo_write { /system/userland/runtime_libs/api/ipc_fifo_conv.dllo!fifo_write } /internal/ipc/fifo/write
+ipc_fifo: fifo_read { /system/userland/runtime_libs/api/ipc_fifo_conv.dllo!fifo_read } /internal/ipc/fifo/read
 ```
 
 ### 8.6 ipc_sock.api（域套接字）
@@ -400,7 +370,7 @@ ipc_fifo: fifo_read {
 # ipc_sock.api 域套接字契约
 version = 1.0
 target = ipc.sock
-env = python
+env = native
 exec = /system/ipc/sock
 internal_loc = map + symbol + register
 min_os_version = 1.0
@@ -411,21 +381,11 @@ object /system/api/ipc/sock ipc_sock
 
 ipc_sock: sock_stat { } /internal/ipc/sock/stat
 
-ipc_sock: sock_create {
-    return self.sock_create(cfg)
-} /internal/ipc/sock/create
-ipc_sock: sock_connect {
-    return self.sock_connect(name)
-} /internal/ipc/sock/connect
-ipc_sock: sock_send {
-    return self.sock_send(fd, data)
-} /internal/ipc/sock/send
-ipc_sock: sock_recv {
-    return self.sock_recv(fd)
-} /internal/ipc/sock/recv
-ipc_sock: sock_close {
-    return self.sock_close(fd)
-} /internal/ipc/sock/close
+ipc_sock: sock_create { /system/userland/runtime_libs/api/ipc_sock_conv.dllo!sock_create } /internal/ipc/sock/create
+ipc_sock: sock_connect { /system/userland/runtime_libs/api/ipc_sock_conv.dllo!sock_connect } /internal/ipc/sock/connect
+ipc_sock: sock_send { /system/userland/runtime_libs/api/ipc_sock_conv.dllo!sock_send } /internal/ipc/sock/send
+ipc_sock: sock_recv { /system/userland/runtime_libs/api/ipc_sock_conv.dllo!sock_recv } /internal/ipc/sock/recv
+ipc_sock: sock_close { /system/userland/runtime_libs/api/ipc_sock_conv.dllo!sock_close } /internal/ipc/sock/close
 
 EVENT:
     sock_connected(name: str) ｜ /internal/event/ipc_sock_conn
@@ -441,7 +401,7 @@ LIMIT_OVERRIDE:
 # ipc_sig.api 进程信号契约
 version = 1.0
 target = ipc.sig
-env = python
+env = native
 exec = /system/ipc/sig
 internal_loc = map + symbol + register
 min_os_version = 1.0
@@ -452,12 +412,8 @@ object /system/api/ipc/sig ipc_sig
 
 ipc_sig: sig_stat { } /internal/ipc/sig/stat
 
-ipc_sig: sig_send {
-    return self.sig_send(pid, signo)
-} /internal/ipc/sig/send
-ipc_sig: sig_wait {
-    return self.sig_wait(pid)
-} /internal/ipc/sig/wait
+ipc_sig: sig_send { /system/userland/runtime_libs/api/ipc_sig_conv.dllo!sig_send } /internal/ipc/sig/send
+ipc_sig: sig_wait { /system/userland/runtime_libs/api/ipc_sig_conv.dllo!sig_wait } /internal/ipc/sig/wait
 
 EVENT:
     sig_received(pid: int, signo: int) ｜ /internal/event/ipc_sig
@@ -475,7 +431,7 @@ ACL_OVERRIDE:
 # ipc_mirror.api 定期镜像同步契约
 version = 1.0
 target = ipc.mirror
-env = python
+env = native
 exec = /system/ipc/mirror
 internal_loc = map + symbol + register
 min_os_version = 1.0
@@ -486,15 +442,9 @@ object /system/api/ipc/mirror ipc_mirror
 
 ipc_mirror: mirror_stat { } /internal/ipc/mirror/stat
 
-ipc_mirror: mirror_create {
-    return self.mirror_create(cfg)
-} /internal/ipc/mirror/create
-ipc_mirror: mirror_sync {
-    return self.mirror_sync(mirror_id)
-} /internal/ipc/mirror/sync
-ipc_mirror: mirror_destroy {
-    return self.mirror_destroy(mirror_id)
-} /internal/ipc/mirror/destroy
+ipc_mirror: mirror_create { /system/userland/runtime_libs/api/ipc_mirror_conv.dllo!mirror_create } /internal/ipc/mirror/create
+ipc_mirror: mirror_sync { /system/userland/runtime_libs/api/ipc_mirror_conv.dllo!mirror_sync } /internal/ipc/mirror/sync
+ipc_mirror: mirror_destroy { /system/userland/runtime_libs/api/ipc_mirror_conv.dllo!mirror_destroy } /internal/ipc/mirror/destroy
 
 EVENT:
     mirror_synced(mirror_id: str, conflict: int) ｜ /internal/event/ipc_mirror_sync
@@ -506,7 +456,7 @@ EVENT:
 # ipc_dual.api 双向映射契约
 version = 1.0
 target = ipc.dual
-env = python
+env = native
 exec = /system/ipc/dual
 internal_loc = map + symbol + register
 min_os_version = 1.0
@@ -517,18 +467,10 @@ object /system/api/ipc/dual ipc_dual
 
 ipc_dual: dual_stat { } /internal/ipc/dual/stat
 
-ipc_dual: dual_create {
-    return self.dual_create(cfg)
-} /internal/ipc/dual/create
-ipc_dual: dual_map {
-    return self.dual_map(dual_id, dir)
-} /internal/ipc/dual/map
-ipc_dual: dual_unmap {
-    return self.dual_unmap(dual_id, dir)
-} /internal/ipc/dual/unmap
-ipc_dual: dual_destroy {
-    return self.dual_destroy(dual_id)
-} /internal/ipc/dual/destroy
+ipc_dual: dual_create { /system/userland/runtime_libs/api/ipc_dual_conv.dllo!dual_create } /internal/ipc/dual/create
+ipc_dual: dual_map { /system/userland/runtime_libs/api/ipc_dual_conv.dllo!dual_map } /internal/ipc/dual/map
+ipc_dual: dual_unmap { /system/userland/runtime_libs/api/ipc_dual_conv.dllo!dual_unmap } /internal/ipc/dual/unmap
+ipc_dual: dual_destroy { /system/userland/runtime_libs/api/ipc_dual_conv.dllo!dual_destroy } /internal/ipc/dual/destroy
 
 EVENT:
     dual_created(dual_id: str) ｜ /internal/event/ipc_dual_create

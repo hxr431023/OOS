@@ -15,20 +15,90 @@
    - Linux 兼容 VFS 虚拟文件适配层
    - 磁盘文件系统、串口 / 显卡 / 输入 / 块设备硬件服务
    - `/system/dev` `/proc` `/sys` 虚拟节点后端
+   - GPU 图形 / 计算加速模块（**可关闭**，关闭后回退基础 framebuffer / CPU 渲染）
+   - 服务驱动模块（**设备独占 / 虚拟设备**，让 root 服务以用户态驱动方式运行；仲裁框架不可关闭，设备后端可关闭）
    **准入判据**：**能提高速度、且出错率较低**的功能才放入内核扩展文件；性能收益不足或出错概率高的，一律放用户态服务。
    代价：模块 bug 会整机崩溃，因此只收高收益、低错误率的部分。
 
 ### 2. 用户态（独立隔离地址空间，故障隔离）
 
 1. **用户态服务（本系统的驱动）**：硬件服务、设备服务、文件系统服务等以 Ring3 服务进程运行，单个崩溃仅自身重启，不影响内核与硬件。
-2. **纯控制业务**：桌面管理器、窗口系统、图形渲染合成器、上层 GUI 应用。
+2. **纯控制业务**：桌面管理器、窗口系统、图形渲染合成器、上层 GUI 应用、**命令终端**（`/system/cmd/terminal`，只做输入输出，不直接执行命令）。
 3. **归属原则**：性能收益大且稳定 → 内核扩展文件；其余（含易崩溃、逻辑复杂、低频控制）→ 用户态服务。
+4. **服务驱动模块**：内核扩展模块子类，只提供设备仲裁与虚拟化能力；驱动逻辑本身由 root 服务在用户态实现，内核不承载具体设备业务逻辑。
 
 ### 3. 系统文件后缀与运行位置规则
 
 1. **`.sys` 系统文件后缀**：系统二进制程序，以及非文本、非其他类型的系统文件，统一使用 `.sys` 后缀标识（对标 Windows `.sys` 系统文件）。
 2. **性能高且稳定 → 内核扩展文件**：能明显提高速度、且出错率较低的程序（硬件 IO、底层调度、VFS 适配等）放入内核态，作为内核扩展文件随内核装载 / 动态加载。
 3. **易崩溃 / 收益不足 / 与内核无关 → 用户态服务**：容易崩溃的、性能收益不足的、或与内核没有关联的程序，一律不放入内核，作为用户态服务运行（独立隔离地址空间，故障隔离，崩溃仅自身重启）。
+
+### 4. 命令能力分层与崩溃提示
+
+1. **GPU 支持**：内核扩展模块（可关闭），提供图形 / 计算加速。
+2. **命令行支持服务**：用户态服务（root 身份），承载命令执行对象后端、内置命令注册、脚本解释器托管与命令白名单校验。
+3. **命令终端**：用户态程序，只负责输入、输出与历史记录，不直接执行命令。
+
+> 
+> 故障提示按颜色分级、严重度递增：绿屏（组件崩溃、自动返回桌面）→ 黄屏（警告、休眠重启）→ 蓝屏（UI 崩溃、必须重启、来不及休眠）→ 红屏（内核分区或内核镜像缺失、显示仍可用、直接关机）→ 黑屏（UI 完全不可用且叠加其他拖累、连 UI 都无法重启）。黑底不闪烁光标表示渲染通道失效，全黑表示硬件故障。完整定义见 `crash.md`。
+
+### 5. 功能归属三层清单（禁止宏内核化）
+
+> 
+> 归属原则：**默认不进微内核**。任何新增功能先归内核扩展模块或用户态服务；只有同时满足「性能收益可量化、错误率低、不增加微内核耦合」三项，才允许申请进入微内核。实现者不得以「用户态难写」为由把功能堆进微内核、把系统做成宏内核。
+
+**第一层：微内核（白名单制，不可扩张）**
+
+只允许以下最小集合，清单之外一律不得进入：
+
+1. 线程 / 进程调度；
+2. 物理内存管理；
+3. 中断转发；
+4. 基础 IPC；
+5. 全局内核对象管理器；
+6. 启动与 CPU 基础初始化。
+
+**明确排除**：文件系统、网络协议栈、GPU 支持、输入设备协议、块设备协议、命令行解析、服务管理、GUI 合成——这些一律不得写入微内核。
+
+**第二层：内核扩展模块（扩展内核）**
+
+| 功能 | 归属理由 |
+| --- | --- |
+| GPU 基础支持（显示 / 计算加速） | 高频、性能敏感、协议稳定；属可关闭模块 |
+| 块设备、磁盘文件系统、VFS 适配 | IO 热路径，IPC 开销不可接受 |
+| 网络协议栈、网卡硬件服务 | 数据面性能敏感 |
+| 输入、显示基础输出 | 帧缓冲与输入中断路径 |
+| 服务驱动模块（设备独占 / 虚拟设备） | 为 root 服务提供设备仲裁与虚拟化 |
+| VMX 虚拟化 | 硬件特性支持，稳定且收益明确 |
+
+准入：**性能收益大且错误率低**；收益不足或易出错的，一律下沉到服务。
+
+**第三层：用户态服务**
+
+| 功能 | 归属理由 |
+| --- | --- |
+| 命令行支持服务 | 解析、注册、脚本托管逻辑复杂，可独立重启，不影响内核 |
+| 服务管理器 / 加载器 / 打包容器 | 管理逻辑，故障隔离优先 |
+| 易错硬件服务、第三方驱动 | 崩溃隔离，避免整机 panic |
+| 网络管理、存储管理、时间服务 | 控制面业务，低频、可重启 |
+
+**第四层：用户态程序**
+
+命令终端、桌面、窗口管理器、GUI 应用——只做交互与业务，不承担系统级能力。
+
+**反宏内核条款（评审拒绝项）**
+
+1. 微内核目录出现白名单之外的模块、设备协议、文件系统、网络协议、命令解析代码 → 拒绝合入。
+2. 以「先堆进去再说」「用户态太难写」为理由跳过分层 → 拒绝合入，必须改为扩展模块或服务。
+3. 服务层把内核热路径功能整体下沉、造成明显性能倒退 → 拒绝合入，必须回到扩展模块。
+4. 新增功能未在本文档归属表中登记 → 不允许进入实现阶段。
+
+**归属判定顺序**
+
+1. 属于微内核白名单？→ 微内核；
+2. 性能收益可量化且错误率低？→ 内核扩展模块；
+3. 需要 UI / 交互或纯业务？→ 用户态程序；
+4. 其余（易错、复杂、低频控制、第三方）→ 用户态服务。
 
 ## 二、底层核心模型：万物皆内核虚拟对象
 
@@ -110,7 +180,7 @@
 version = 1.0
 # 绑定目标子系统标识
 target = os
-env = python
+env = native
 exec = /system/kernel/core
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -127,25 +197,13 @@ object /system/api/os os
 os: objects { } /internal/objmgr/objects
 os: version { } /internal/objmgr/version
 
-# ---- 可写控制条目：转换代码为Python，封装原生对象API ----
-os: open_object {
-    return self.open_object(path, access)
-} /internal/objmgr/open
-os: read_entry {
-    return self.read_entry(handle, entry)
-} /internal/objmgr/read
-os: write_entry {
-    return self.write_entry(handle, entry, data)
-} /internal/objmgr/write
-os: create_entry {
-    return self.create_entry(handle, name, acl)
-} /internal/objmgr/create
-os: delete_entry {
-    return self.delete_entry(handle, name)
-} /internal/objmgr/delete
-os: close_handle {
-    return self.close_handle(handle)
-} /internal/objmgr/close
+# ---- 可写控制条目：转换 DLLO，封装原生对象API ----
+os: open_object { /system/userland/runtime_libs/api/os_conv.dllo!open_object } /internal/objmgr/open
+os: read_entry { /system/userland/runtime_libs/api/os_conv.dllo!read_entry } /internal/objmgr/read
+os: write_entry { /system/userland/runtime_libs/api/os_conv.dllo!write_entry } /internal/objmgr/write
+os: create_entry { /system/userland/runtime_libs/api/os_conv.dllo!create_entry } /internal/objmgr/create
+os: delete_entry { /system/userland/runtime_libs/api/os_conv.dllo!delete_entry } /internal/objmgr/delete
+os: close_handle { /system/userland/runtime_libs/api/os_conv.dllo!close_handle } /internal/objmgr/close
 
 # ---- 对外可监听标准事件（保持原规范） ----
 EVENT:

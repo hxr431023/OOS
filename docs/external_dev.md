@@ -78,7 +78,7 @@
 version = 1.0
 # 绑定目标子系统标识
 target = external_dev
-env = python
+env = native
 exec = /system/devmgr/manager
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -96,16 +96,10 @@ external_dev: list_devices { } /internal/dev/list
 external_dev: state { } /internal/dev/state
 external_dev: data { } /internal/dev/data
 
-# ---- 可写控制条目：转换代码为Python，实现设备控制 ----
-external_dev: bind {
-    if not self.check_service(pid):
-        raise PermissionError("非服务进程")
-    self.bind(dev_id, pid)
-} /internal/dev/ctl/bind
-external_dev: unbind { self.unbind(dev_id) } /internal/dev/ctl/unbind
-external_dev: send {
-    self.send(dev_id, payload)
-} /internal/dev/ctl/send
+# ---- 可写控制条目：转换 DLLO 实现设备控制 ----
+external_dev: bind { /system/userland/runtime_libs/api/external_dev_conv.dllo!bind } /internal/dev/ctl/bind
+external_dev: unbind { /system/userland/runtime_libs/api/external_dev_conv.dllo!unbind } /internal/dev/ctl/unbind
+external_dev: send { /system/userland/runtime_libs/api/external_dev_conv.dllo!send } /internal/dev/ctl/send
 
 # ---- 对外可监听标准事件（保持原规范） ----
 EVENT:
@@ -126,7 +120,7 @@ ACL_OVERRIDE:
 契约要点：
 
 1. 外部程序仅能访问 `/system/api/external_dev` 标准虚拟对象，禁止直连设备对象内部条目。
-2. `bind`/`unbind` 接口经 Python 转换代码校验调用方服务身份，非服务进程直接拒绝。
+2. `bind`/`unbind` 接口经转换 DLLO校验调用方服务身份，非服务进程直接拒绝。
 3. 事件仅封装契约声明的标准参数；设备接入/移除事件供系统管理工具与服务监听。
 4. 主版本变更代表接口不兼容；内部实现可任意重构，只要版本号不变，外部无感知。
 

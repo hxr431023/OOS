@@ -58,7 +58,7 @@
 version = 1.0
 # 绑定目标子系统标识
 target = media
-env = python
+env = native
 exec = /system/media
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -76,10 +76,8 @@ media: fonts { } /internal/media/fonts
 media: sounds { } /internal/media/sounds
 media: cursors { } /internal/media/cursors
 
-# ---- 可写控制条目：转换代码为Python，实现资源加载 ----
-media: load_resource {
-    return self.load(name, res_type)
-} /internal/media/load
+# ---- 可写控制条目：转换 DLLO 实现资源加载 ----
+media: load_resource { /system/userland/runtime_libs/api/media_conv.dllo!load_resource } /internal/media/load
 
 # ---- 对外可监听标准事件（保持原规范） ----
 EVENT:
@@ -97,7 +95,7 @@ ACL_OVERRIDE:
 契约要点：
 
 1. 外部程序仅能访问 `/system/api/media` 标准虚拟对象，禁止直连资源目录内部。
-2. `load_resource` 经 Python 转换代码校验资源类型与存在性，按标识加载。
+2. `load_resource` 经转换 DLLO校验资源类型与存在性，按标识加载。
 3. 事件仅封装契约声明的标准参数；资源加载事件供统计与审计。
 4. 主版本变更代表接口不兼容；内部实现可任意重构，只要版本号不变，外部无感知。
 

@@ -80,7 +80,7 @@
 version = 1.0
 # 绑定目标子系统标识
 target = tpmeo
-env = python
+env = native
 exec = /system/tpmeo/tpmeo_mgr
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -97,19 +97,11 @@ object /system/api/tpmeo tpmeo
 tpmeo: tpmeo_list { } /internal/tpmeo/list
 tpmeo: tpmeo_info { } /internal/tpmeo/info
 
-# ---- 可写控制条目：转换代码为Python，实现创建/读写/删除 ----
-tpmeo: tpmeo_create {
-    return self.create(name, ttl)
-} /internal/tpmeo/create
-tpmeo: tpmeo_write {
-    return self.write(name, data)
-} /internal/tpmeo/write
-tpmeo: tpmeo_read {
-    return self.read(name)
-} /internal/tpmeo/read
-tpmeo: tpmeo_delete {
-    return self.delete(name)
-} /internal/tpmeo/delete
+# ---- 可写控制条目：转换 DLLO 实现创建/读写/删除 ----
+tpmeo: tpmeo_create { /system/userland/runtime_libs/api/tpmeo_conv.dllo!tpmeo_create } /internal/tpmeo/create
+tpmeo: tpmeo_write { /system/userland/runtime_libs/api/tpmeo_conv.dllo!tpmeo_write } /internal/tpmeo/write
+tpmeo: tpmeo_read { /system/userland/runtime_libs/api/tpmeo_conv.dllo!tpmeo_read } /internal/tpmeo/read
+tpmeo: tpmeo_delete { /system/userland/runtime_libs/api/tpmeo_conv.dllo!tpmeo_delete } /internal/tpmeo/delete
 
 # ---- 对外可监听标准事件 ----
 EVENT:

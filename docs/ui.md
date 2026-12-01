@@ -97,9 +97,9 @@
 
 ## 7 崩溃自动回收
 
-1. GUI 应用进程崩溃：内核遍历该进程持有的全部窗口对象与 gfxbuf 对象；删除窗口、递减缓冲区引用计数。合成器不会引用已经消亡进程的窗口。
-2. 合成器进程崩溃：内核不会崩溃；内核重置显示硬件；init 进程重新拉起合成器进程，重建显示会话。
-3. 窗口管理器崩溃：init 重启窗口管理器，窗口对象保留，只丢失焦点与窗口装饰逻辑。
+1. GUI 应用进程崩溃：内核遍历该进程持有的全部窗口对象与 gfxbuf 对象；删除窗口、递减缓冲区引用计数。合成器不会引用已经消亡进程的窗口。按 `crash.md` 显示**绿屏**并自动重启该应用。
+2. 合成器进程崩溃：内核不会崩溃；内核重置显示硬件；init 进程重新拉起合成器进程，重建显示会话。重建成功显示**绿屏**；UI 崩溃但可重启则显示**蓝屏**（必须重启、来不及休眠）；叠加其他拖累、连 UI 都无法重启则显示**黑屏**（`crash.md`）。
+3. 窗口管理器崩溃：init 重启窗口管理器，窗口对象保留，只丢失焦点与窗口装饰逻辑；按 `crash.md` 显示**绿屏**并自动返回桌面。
 
 ## 8 和其它文档对接
 
@@ -133,7 +133,7 @@
 version = 1.0
 # 绑定目标子系统标识
 target = ui
-env = python
+env = native
 exec = /system/desktop/compositor
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -156,13 +156,13 @@ ui: state { } /internal/ui/state
 ui: z_order { } /internal/ui/z_order
 ui: round_radius { } /internal/ui/round
 
-# ---- 可写控制条目：转换代码为Python，实现自动化控制 ----
-ui: submit_buffer { return self.submit_buffer(buf) } /internal/ui/submit
-ui: resize { return self.resize(w, h) } /internal/ui/resize
-ui: move { return self.move(x, y) } /internal/ui/move
-ui: minimize { return self.minimize() } /internal/ui/minimize
-ui: maximize { return self.maximize() } /internal/ui/maximize
-ui: close { return self.close() } /internal/ui/close
+# ---- 可写控制条目：转换 DLLO 实现自动化控制 ----
+ui: submit_buffer { /system/userland/runtime_libs/api/ui_conv.dllo!submit_buffer } /internal/ui/submit
+ui: resize { /system/userland/runtime_libs/api/ui_conv.dllo!resize } /internal/ui/resize
+ui: move { /system/userland/runtime_libs/api/ui_conv.dllo!move } /internal/ui/move
+ui: minimize { /system/userland/runtime_libs/api/ui_conv.dllo!minimize } /internal/ui/minimize
+ui: maximize { /system/userland/runtime_libs/api/ui_conv.dllo!maximize } /internal/ui/maximize
+ui: close { /system/userland/runtime_libs/api/ui_conv.dllo!close } /internal/ui/close
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:
@@ -221,7 +221,7 @@ ACL_OVERRIDE:
 version = 1.0
 # 绑定目标子系统标识
 target = ui.float
-env = python
+env = native
 exec = /system/desktop/compositor
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -242,10 +242,10 @@ ui_float: width { } /internal/float/width
 ui_float: height { } /internal/float/height
 ui_float: always_on_top { } /internal/float/top
 
-# ---- 可写控制条目：转换代码为Python，实现自动化控制 ----
-ui_float: open_float { return self.open() } /internal/float/open
-ui_float: close_float { return self.close() } /internal/float/close
-ui_float: move { return self.move(x, y) } /internal/float/move
+# ---- 可写控制条目：转换 DLLO 实现自动化控制 ----
+ui_float: open_float { /system/userland/runtime_libs/api/ui_float_conv.dllo!open_float } /internal/float/open
+ui_float: close_float { /system/userland/runtime_libs/api/ui_float_conv.dllo!close_float } /internal/float/close
+ui_float: move { /system/userland/runtime_libs/api/ui_float_conv.dllo!move } /internal/float/move
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:
@@ -267,7 +267,7 @@ ACL_OVERRIDE:
 version = 1.0
 # 绑定目标子系统标识
 target = ui.notify
-env = python
+env = native
 exec = /system/desktop/compositor
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -284,10 +284,10 @@ object /system/api/ui/notify ui_notify
 ui_notify: history { } /internal/notify/history
 ui_notify: unread { } /internal/notify/unread
 
-# ---- 可写控制条目：转换代码为Python，实现自动化控制 ----
-ui_notify: notify { return self.push(title, text) } /internal/notify/push
-ui_notify: dismiss { return self.dismiss(note_id) } /internal/notify/dismiss
-ui_notify: open_center { return self.open_center() } /internal/notify/center
+# ---- 可写控制条目：转换 DLLO 实现自动化控制 ----
+ui_notify: notify { /system/userland/runtime_libs/api/ui_notify_conv.dllo!notify } /internal/notify/push
+ui_notify: dismiss { /system/userland/runtime_libs/api/ui_notify_conv.dllo!dismiss } /internal/notify/dismiss
+ui_notify: open_center { /system/userland/runtime_libs/api/ui_notify_conv.dllo!open_center } /internal/notify/center
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:
@@ -309,7 +309,7 @@ ACL_OVERRIDE:
 version = 1.0
 # 绑定目标子系统标识
 target = ui.layer
-env = python
+env = native
 exec = /system/desktop/compositor
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -326,9 +326,9 @@ object /system/api/ui/layer ui_layer
 ui_layer: layer_table { } /internal/layer/table
 ui_layer: layer_count { } /internal/layer/count
 
-# ---- 可写控制条目：转换代码为Python，实现自动化控制 ----
-ui_layer: assign_layer { return self.assign(obj, space, layer) } /internal/layer/assign
-ui_layer: rebuild { return self.rebuild() } /internal/layer/rebuild
+# ---- 可写控制条目：转换 DLLO 实现自动化控制 ----
+ui_layer: assign_layer { /system/userland/runtime_libs/api/ui_layer_conv.dllo!assign_layer } /internal/layer/assign
+ui_layer: rebuild { /system/userland/runtime_libs/api/ui_layer_conv.dllo!rebuild } /internal/layer/rebuild
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:
@@ -367,7 +367,7 @@ ACL_OVERRIDE:
 version = 1.0
 # 绑定目标子系统标识
 target = ui.splash
-env = python
+env = native
 exec = /system/desktop/compositor
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -387,10 +387,10 @@ ui_splash: message { } /internal/splash/message
 ui_splash: progress { } /internal/splash/progress
 ui_splash: visible { } /internal/splash/visible
 
-# ---- 可写控制条目：转换代码为Python，实现自动化控制 ----
-ui_splash: show { return self.show(app, title) } /internal/splash/show
-ui_splash: update { return self.update(message, progress) } /internal/splash/update
-ui_splash: dismiss { return self.dismiss() } /internal/splash/dismiss
+# ---- 可写控制条目：转换 DLLO 实现自动化控制 ----
+ui_splash: show { /system/userland/runtime_libs/api/ui_splash_conv.dllo!show } /internal/splash/show
+ui_splash: update { /system/userland/runtime_libs/api/ui_splash_conv.dllo!update } /internal/splash/update
+ui_splash: dismiss { /system/userland/runtime_libs/api/ui_splash_conv.dllo!dismiss } /internal/splash/dismiss
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:
@@ -430,7 +430,7 @@ ACL_OVERRIDE:
 version = 1.0
 # 绑定目标子系统标识
 target = ui.panel
-env = python
+env = native
 exec = /system/desktop/compositor
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -450,13 +450,13 @@ ui_panel: choices { } /internal/panel/choices
 ui_panel: selected { } /internal/panel/selected
 ui_panel: visible { } /internal/panel/visible
 
-# ---- 可写控制条目：转换代码为Python，实现自动化控制 ----
-ui_panel: show { return self.show(app, title) } /internal/panel/show
-ui_panel: set_title { return self.set_title(title) } /internal/panel/set_title
-ui_panel: set_description { return self.set_description(text) } /internal/panel/set_description
-ui_panel: set_choices { return self.set_choices(list) } /internal/panel/set_choices
-ui_panel: select { return self.select(choice) } /internal/panel/select
-ui_panel: dismiss { return self.dismiss() } /internal/panel/dismiss
+# ---- 可写控制条目：转换 DLLO 实现自动化控制 ----
+ui_panel: show { /system/userland/runtime_libs/api/ui_panel_conv.dllo!show } /internal/panel/show
+ui_panel: set_title { /system/userland/runtime_libs/api/ui_panel_conv.dllo!set_title } /internal/panel/set_title
+ui_panel: set_description { /system/userland/runtime_libs/api/ui_panel_conv.dllo!set_description } /internal/panel/set_description
+ui_panel: set_choices { /system/userland/runtime_libs/api/ui_panel_conv.dllo!set_choices } /internal/panel/set_choices
+ui_panel: select { /system/userland/runtime_libs/api/ui_panel_conv.dllo!select } /internal/panel/select
+ui_panel: dismiss { /system/userland/runtime_libs/api/ui_panel_conv.dllo!dismiss } /internal/panel/dismiss
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:
@@ -497,7 +497,7 @@ ACL_OVERRIDE:
 version = 1.0
 # 绑定目标子系统标识
 target = ui.msgbox
-env = python
+env = native
 exec = /system/desktop/compositor
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -518,9 +518,9 @@ ui_msgbox: buttons { } /internal/msgbox/buttons
 ui_msgbox: result { } /internal/msgbox/result
 ui_msgbox: visible { } /internal/msgbox/visible
 
-# ---- 可写控制条目：转换代码为Python，实现弹窗控制 ----
-ui_msgbox: show { return self.show(title, message, icon, buttons, default_btn) } /internal/msgbox/show
-ui_msgbox: dismiss { return self.dismiss() } /internal/msgbox/dismiss
+# ---- 可写控制条目：转换 DLLO 实现弹窗控制 ----
+ui_msgbox: show { /system/userland/runtime_libs/api/ui_msgbox_conv.dllo!show } /internal/msgbox/show
+ui_msgbox: dismiss { /system/userland/runtime_libs/api/ui_msgbox_conv.dllo!dismiss } /internal/msgbox/dismiss
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:
@@ -560,7 +560,7 @@ ACL_OVERRIDE:
 version = 1.0
 # 绑定目标子系统标识
 target = ui.startmenu
-env = python
+env = native
 exec = /system/desktop/compositor
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -579,12 +579,12 @@ ui_startmenu: pinned { } /internal/startmenu/pinned
 ui_startmenu: recent { } /internal/startmenu/recent
 ui_startmenu: visible { } /internal/startmenu/visible
 
-# ---- 可写控制条目：转换代码为Python，实现自动化控制 ----
-ui_startmenu: open { return self.open() } /internal/startmenu/open
-ui_startmenu: close { return self.close() } /internal/startmenu/close
-ui_startmenu: search { return self.search(query) } /internal/startmenu/search
-ui_startmenu: launch { return self.launch(app) } /internal/startmenu/launch
-ui_startmenu: power { return self.power(action) } /internal/startmenu/power
+# ---- 可写控制条目：转换 DLLO 实现自动化控制 ----
+ui_startmenu: open { /system/userland/runtime_libs/api/ui_startmenu_conv.dllo!open } /internal/startmenu/open
+ui_startmenu: close { /system/userland/runtime_libs/api/ui_startmenu_conv.dllo!close } /internal/startmenu/close
+ui_startmenu: search { /system/userland/runtime_libs/api/ui_startmenu_conv.dllo!search } /internal/startmenu/search
+ui_startmenu: launch { /system/userland/runtime_libs/api/ui_startmenu_conv.dllo!launch } /internal/startmenu/launch
+ui_startmenu: power { /system/userland/runtime_libs/api/ui_startmenu_conv.dllo!power } /internal/startmenu/power
 
 # ---- 对外可监听标准事件（支持程序自动化感知） ----
 EVENT:

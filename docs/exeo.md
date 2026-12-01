@@ -79,7 +79,7 @@
 version = 1.0
 # 绑定目标子系统标识
 target = exeo
-env = python
+env = native
 exec = /system/exeo/exeo_mgr
 internal_loc = map + symbol + register
 # 最低兼容系统内核版本
@@ -97,16 +97,10 @@ exeo: exeo_list { } /internal/exeo/list
 exeo: exeo_info { } /internal/exeo/info
 exeo: exeo_instances { } /internal/exeo/instances
 
-# ---- 可写控制条目：转换代码为Python，实现启动与参数修改 ----
-exeo: exeo_exec {
-    return self.exec(name, args, env)
-} /internal/exeo/exec
-exeo: exeo_set_args {
-    return self.set_args(name, args)
-} /internal/exeo/args
-exeo: exeo_set_env {
-    return self.set_env(name, env)
-} /internal/exeo/env
+# ---- 可写控制条目：转换 DLLO 实现启动与参数修改 ----
+exeo: exeo_exec { /system/userland/runtime_libs/api/exeo_conv.dllo!exeo_exec } /internal/exeo/exec
+exeo: exeo_set_args { /system/userland/runtime_libs/api/exeo_conv.dllo!exeo_set_args } /internal/exeo/args
+exeo: exeo_set_env { /system/userland/runtime_libs/api/exeo_conv.dllo!exeo_set_env } /internal/exeo/env
 
 # ---- 对外可监听标准事件 ----
 EVENT:
