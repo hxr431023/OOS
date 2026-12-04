@@ -75,6 +75,7 @@
 │     ├─ manager/            🟢 服务管理器（命令行 + 图形界面，类 SCM/sc + services.msc）
 │     ├─ loader/             🟢 服务加载器（二进制程序，加载 .service 服务文件）
 │     ├─ host/               🟢 服务运行打包容器（多服务打包一进程/每服务一线程，类 svchost）
+│     ├─ starter/            🟢 服务启动器（进程内按需加载 .service，当作 DLLO 装入调用方进程，用完卸载）
 │     ├─ cmd_support.service 🟢 命令行支持服务（root 身份，命令执行对象后端/内置命令注册）
 │     ├─ daemons/           🟢 全部常驻后台系统守护进程
 │     └─ config/            ⚙️ 服务自启、权限配置
