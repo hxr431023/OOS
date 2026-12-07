@@ -260,6 +260,8 @@ unsafe extern "C" fn _kmain(_uefi_mem_info: *const memory::UefiMemoryMap) {
     println!("=== Hybrid kernel starting ===");
     println!("heap allocator ready");
 
+    // ---- 阶段 3：微内核（临时页表 / 物理内存 / 异常+APIC / PCIe 枚举 / 文字控制台）----
+    boot::advance(boot::P_MICRO);
     hw::time::init();
     keyboard::init();
     log::init();
@@ -268,29 +270,29 @@ unsafe extern "C" fn _kmain(_uefi_mem_info: *const memory::UefiMemoryMap) {
     mm::page_table::init();
     mm::iommu::init();
 
+    // PCIe 枚举在微内核阶段完成，阶段 4 才把设备变成硬件对象
+    hw::pci::init();
+
+    // ---- 阶段 4：内核基座（对象管理器 / ACL / IPC / 硬件对象 / 全局基础对象）----
     object::init();
     acl::init();
     ipc::init();
-    boot::init();
+    boot::init_object();
     println!("kobject subsystem ready");
+    let nhw = boot::create_hw_objects();
+    boot::create_base_objects();
+    println!("[boot] pci hardware objects: {}", nhw);
+    boot::base_ready();
 
+    // ---- 阶段 5：内核扩展（模块加载）→ 挂载根文件系统与 /system 虚拟节点 ----
+    module_mgr::init();
+    let nmod = module_mgr::manager().load_builtins();
+    println!("[module] built-ins loaded: {}", nmod);
     glue_layer::init();
     syscall::init();
     vfs::init();
     println!("syscall + vfs ready");
-
-    hw::pci::init();
-
-    boot::advance(boot::P_MODULE);
-    module_mgr::init();
-    let nmod = module_mgr::manager().load_builtins();
-    println!("[module] built-ins loaded: {}", nmod);
-    process::init();
-    scheduler::init();
-    svc_user::init();
-    service::init();
-    boot::advance(boot::P_USER);
-
+    // 内核扩展模块自身初始化（aux_modules 层）
     api_bridge::init();
     driver_mgr::init();
     net::init();
@@ -298,10 +300,18 @@ unsafe extern "C" fn _kmain(_uefi_mem_info: *const memory::UefiMemoryMap) {
     vm::init();
     linux_compat::init();
     subsys::init();
+    boot::modules_ready(nmod);
+
+    // ---- 阶段 6：用户态主程序（init PID=1 拉起服务管理机/容器/触发任务器）----
+    process::init();
+    scheduler::init();
+    svc_user::init();
+    service::init();
+    boot::user_ready(service::list().len());
 
     println!("=== ALL SUBSYSTEMS INITIALIZED ===");
+    boot::finish();
     service::selftest();
-    boot::advance(boot::P_CMD);
 
     // D3 启动自检：ACL 判定（不依赖键盘交互，串口/屏幕留证）
     {

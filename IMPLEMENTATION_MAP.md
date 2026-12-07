@@ -139,3 +139,40 @@
 `spawn(name)` 目前返回“计划 + 未实现”（ring3 装载器待落地），不伪装为已启动。
 
 串口实测（拆分后）：`[boot] phase 3 → [api] 7 契约 → [boot] phase 5 → [svc-user] 14 登记 → [svc] manager ready(15/12/3) → [boot] phase 6 → phase 7`。
+
+
+## §9 规范对照纠偏（本轮，逐条对 boot.md / kernel.md / service.md / .api.md）
+
+以 `specs/docs` 原文为唯一事实源，逐项比对后改写代码，偏差与处置如下。
+
+| 项 | 规范要求 | 原实现 | 处置 |
+|---|---|---|---|
+| 契约头部 | `env = native` | `env = rust` | 三份 `.api` 直接从文档代码块逐字提取覆盖（843/1444/1257 字节） |
+| 可写条目 | `<对象>: <条目> { <DLLO>!<符号> } <内部目录>` | 伪代码 `self.start(name)` | 改为文档原文的 `boot_conv.dllo!get_phase`、`service_conv.dllo!start/stop/restart/set_auto`、`kernel_conv.dllo!load_module/unload_module` |
+| boot.api 条目 | `phase / hw_enum / state / get_phase`，事件 `boot_phase_changed(phase: str)` | 顺序 phase/state/hw_enum/get_phase，事件 `(phase: u8)` | 按原文重排、事件签名对齐 |
+| 阶段编号 | 仅 3 微内核 / 4 内核基座 / 5 内核扩展 / 6 用户态主程序 | 额外 P_CMD=7 / P_READY=8，且从未进入 4 | `boot.rs` 只保留 3–6，新增 `P_BASE=4` 并实际推进；命令行与就绪不再占阶段号 |
+| 阶段 4 内容 | 对象管理器+ACL+IPC 后批量建 PCI 硬件对象与全局基础对象 | PCI 只枚举打印不入对象；基础对象散落各子系统 | 新增 `boot::create_hw_objects()`（9 个对象，条目 state=idle/mmio/irq/vendor/device/class）与 `create_base_objects()`（service_mgr/vm/ipc/mq/ipc/event/proc/window/net/sock） |
+| PCI 对象路径 | `/object/hw/pci/<DevID>` | `/object/pci/BB:DD.F` | `PciDevice::object_path` 改前缀 |
+| 阶段顺序 | 阶段 3 枚举 PCIe；阶段 5 先装模块再挂根 FS 与 /system 虚拟节点 | VFS 在模块之前，PCI 在 VFS 之后 | `main.rs` 重排：PCI 枚举入阶段 3；vfs::init 移到模块加载之后；aux_modules 自身 init 归阶段 5 |
+| 服务命名 | manager / loader / host / starter + daemons | service_mgr / service_loader / service_host / trigger_task | 服务表改为规范四件套 + 11 个 daemon，登记 15 项、3 容器；`update` 账号字段为 `update`，其余 `root` |
+| 条目 ACL | 片段无显式读写标记 | 按大括号内代码含 set_/write 判定（DLLO 路径几乎不命中） | `infer_acl` 改为按条目名动作前缀判定，状态类默认只读 |
+
+### 复测（VBox，verify/serial120.log）
+
+```
+[boot] phase 3 microkernel
+[boot] base objects ready: service_mgr/vm/ipc/proc/window/net
+[boot] pci hardware objects: 9
+[boot] phase 4 kernel-base
+[api] loaded 7 contract(s), 7 object(s), 63 entry(s); dsl=3 json=4 failed=0
+[boot] kernel extensions loaded: 10
+[boot] phase 5 kernel-ext
+[svc] manager ready: registered=15 auto_started=12 running=12 containers=3
+[boot] user-init up, services registered: 15
+[boot] phase 6 user-init
+[boot] boot sequence complete at phase 6: user services up, GUI/apps not built
+```
+
+ACL 复验（屏幕 `verify/h120a.png`）：`contract register acl read=false write=true`、`contract driver_name acl read=true write=false`、`acltest PASS`。
+
+未实现且已如实标注：图形环境、系统应用；用户态服务仍为登记 + 容器 + 状态机，Ring3 执行体未打通。

@@ -41,10 +41,10 @@ pub struct PciDevice {
 }
 
 impl PciDevice {
-    /// 设备对象路径：/object/pci/<bus>:<dev>.<func>
+    /// 设备对象路径：/object/hw/pci/<bus>:<dev>.<func>（boot.md 阶段 4）
     pub fn object_path(&self) -> String {
         alloc::format!(
-            "/object/pci/{:02x}:{:02x}.{:x}",
+            "/object/hw/pci/{:02x}:{:02x}.{:x}",
             self.addr.bus, self.addr.device, self.addr.function
         )
     }
@@ -133,6 +133,11 @@ static PCI_DEVICES: Lazy<Mutex<HashMap<String, PciDevice>>> = Lazy::new(|| Mutex
 
 fn pci_devices() -> &'static Mutex<HashMap<String, PciDevice>> {
     Lazy::force(&PCI_DEVICES)
+}
+
+/// 已枚举设备快照（供阶段 4 批量创建硬件对象）
+pub fn devices() -> Vec<PciDevice> {
+    pci_devices().lock().values().cloned().collect()
 }
 
 /// 按 PCI class/subclass 识别设备类型（驱动探测分类）

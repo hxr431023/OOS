@@ -1,32 +1,42 @@
-# kernel.api 内核镜像与模块契约（片段）
+# kernel.api 内核镜像与模块子系统对外接口契约
+# API版本标识，主版本不兼容变更+1，次版本新增能力+1
 version = 1.0
+# 绑定目标子系统标识
 target = kernel
-env = rust
+env = native
 exec = /system/kernel/core
 internal_loc = map + symbol + register
+# 最低兼容系统内核版本
 min_os_version = 1.0
+# 全局默认ACL权限标签，单接口可单独覆写
 global_acl = core_system
+# 全局默认调用限流规则
 global_limit = 50次/秒
 
+# ---- 申请对外对象：object <对象目录> <对象名称>，空格分隔 ----
 object /system/api/kernel kernel
 
+# ---- 只读条目：无转换逻辑使用空大括号 {}，直接透传内部数据 ----
 kernel: version { } /internal/kernel/version
 kernel: modules { } /internal/kernel/modules
 kernel: params { } /internal/kernel/params
-kernel: load_module {
-    self.load_module(path)
-} /internal/kernel/module/load
-kernel: unload_module { self.unload_module(name) } /internal/kernel/module/unload
 
+# ---- 可写控制条目：转换 DLLO 实现模块管理 ----
+kernel: load_module { /system/userland/runtime_libs/api/kernel_conv.dllo!load_module } /internal/kernel/module/load
+kernel: unload_module { /system/userland/runtime_libs/api/kernel_conv.dllo!unload_module } /internal/kernel/module/unload
+
+# ---- 对外可监听标准事件（保持原规范） ----
 EVENT:
     module_loaded(name: str) ｜ /internal/event/module_load
     module_unloaded(name: str) ｜ /internal/event/module_unload
     kernel_panic(reason: str) ｜ /internal/event/kernel_panic
 
+# ---- 单接口独立限流规则（覆写全局限流） ----
 LIMIT_OVERRIDE:
     load_module: 10次/秒
     unload_module: 10次/秒
 
+# ---- 单接口独立ACL权限覆写（优先级高于global_acl） ----
 ACL_OVERRIDE:
     load_module: core_system
     unload_module: core_system

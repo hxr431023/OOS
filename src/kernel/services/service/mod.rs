@@ -17,6 +17,8 @@ pub struct ServiceDesc {
     pub restart_count: u32,
     pub category: &'static str,
     pub host: &'static str,
+    /// 运行身份（service.md：统一 root，唯一例外 update 用 update 账户）
+    pub account: &'static str,
 }
 
 static SERVICES: Lazy<Mutex<Vec<ServiceDesc>>> = Lazy::new(|| Mutex::new(Vec::new()));
@@ -31,6 +33,7 @@ fn add(name: &str, auto: bool, category: &'static str, host: &'static str) {
         restart_count: 0,
         category,
         host,
+        account: if name == "update" { "update" } else { "root" },
     });
 }
 
@@ -84,18 +87,19 @@ fn register_object() {
 
 pub fn init() {
     register_object();
-    // 服务加载器 + 打包容器 + 触发任务器 + 常驻后台服务（boot.md 阶段 6）
-    add("service_mgr", true, "core_system", "host/core");
-    add("service_loader", true, "core_system", "host/core");
-    add("service_host", true, "core_system", "host/core");
-    add("trigger_task", true, "core_system", "host/core");
+    // 服务四件套（service.md §1）：管理器 / 加载器 / 打包容器 / 触发任务器（按需进程内加载）
+    add("manager", true, "core_system", "host/core");
+    add("loader", true, "core_system", "host/core");
+    add("host", true, "core_system", "host/core");
+    add("starter", true, "core_system", "host/core");
+    // 常驻后台服务（daemons）
     add("devmgr", true, "aux_system", "host/aux1");
     add("netmgr", true, "aux_system", "host/aux1");
     add("logsvc", true, "aux_system", "host/aux1");
     add("timesync", true, "aux_system", "host/aux1");
     add("power", true, "aux_system", "host/aux2");
     add("audio", true, "aux_system", "host/aux2");
-    add("auth_svc", true, "aux_system", "host/aux2");
+    add("auth", true, "aux_system", "host/aux2");
     add("session", true, "aux_system", "host/aux2");
     add("update", false, "aux_system", "host/aux2");
     add("backup", false, "aux_system", "host/aux2");

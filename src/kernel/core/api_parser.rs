@@ -253,13 +253,18 @@ pub fn parse_dsl(text: &str, file: &str) -> Result<DslContract, String> {
     Ok(c)
 }
 
-/// 片段读写判定（已写入 .api.md）：
-/// 含 set_/write/register/raise 为可写，其余（return / 空透传）为只读。
-fn infer_acl(code: &str) -> crate::acl::AclMask {
-    let w = code.contains("set_")
-        || code.contains("write")
-        || code.contains("register")
-        || code.contains("raise");
+/// 片段读写判定。
+/// `.api` 片段语法不携带显式读写标记（见 `.api.md` 4.4 / 4.5）：
+/// 只读项命名为状态/数据名（list、state、phase、version…），
+/// 可写控制项命名为动作（start、stop、restart、set_*、load_*…）。
+/// 因此按条目名的动作前缀判定，其余按只读处理。
+fn infer_acl(name: &str) -> crate::acl::AclMask {
+    const WRITE_PREFIX: [&str; 18] = [
+        "set_", "start", "stop", "restart", "load_", "unload_", "create_", "delete_",
+        "remove_", "add_", "write_", "update_", "mount", "unmount", "spawn", "kill",
+        "reset", "submit",
+    ];
+    let w = WRITE_PREFIX.iter().any(|p| name.starts_with(p));
     if w {
         crate::acl::AclMask::ENTRY_WRITE
     } else {
@@ -430,7 +435,7 @@ pub fn load_all() -> LoadStats {
         };
 
         for e in contract.entries.iter() {
-            let acl = infer_acl(&e.code);
+            let acl = infer_acl(&e.name);
             if obj
                 .create_entry_with_acl(
                     &e.name,

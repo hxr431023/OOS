@@ -342,3 +342,15 @@ root@hybrid:~#
 - 目录重构：`core/`（微内核）、`aux_modules/`（内核扩展）、`services/`（服务）；`main.rs` 的 mod 声明全部改为 `#[path]`；`api_parser`/`shell` 的 include 路径修正为 `../../../*`、`../assets/*`。
 - 新增 `services/user/mod.rs`：登记 service_loader/service_host/trigger_task/devmgr/netmgr/logsvc/timesync/power/audio/auth_svc/session/update/backup/installer 共 14 个用户态服务程序（入口 + 栈大小），`spawn()` 明确返回未实现。
 - VBox 串口：`[svc-user] 14 user service program(s) registered`，随后 `[svc] manager ready: registered=15 auto_started=12 running=12 containers=3`，正常到 `[boot] phase 7 command-line`。
+
+
+### 规范对照纠偏（第三轮，按 boot.md / kernel.md / service.md / .api.md 原文）
+
+- 契约文件改为从文档代码块逐字提取：`system/api/{boot,service,kernel}.api` 的头部统一 `env = native`，可写条目恢复为 `<DLLO 路径>!<导出符号>` 形式（`boot_conv.dllo!get_phase`、`service_conv.dllo!start|stop|restart|set_auto`、`kernel_conv.dllo!load_module|unload_module`），事件签名按原文（`boot_phase_changed(phase: str)`）。
+- `api_parser::infer_acl` 由“检查大括号内代码”改为“检查条目名动作前缀”（set_/start/stop/restart/load_/unload_/create_/delete_/…），状态类默认只读；修正后 `register` 为只写、`driver_name` 为只读，屏幕自检通过。
+- 启动阶段机收敛到规范的 3–6：删除 P_CMD=7 / P_READY=8，新增并使用 P_BASE=4；命令行与就绪只作为流程动作，不再占阶段号。阶段 3 提前到初始化最前，PCIe 枚举归阶段 3。
+- 阶段 4 新增两组对象创建：`create_hw_objects()` 把 9 个 PCI 设备建成 `/object/hw/pci/BB:DD.F`（state=idle、mmio、irq、vendor、device、class）；`create_base_objects()` 建 `/object/service_mgr`、`/object/vm`、`/object/ipc/mq`、`/object/ipc/event`、`/object/proc`、`/object/window`、`/object/net/sock`。
+- 阶段 5 顺序纠正：先 `load_builtins()` 装 10 个扩展模块，再 `vfs::init()` 挂根 FS 与 `/system/dev|proc|sys` 虚拟节点；`api_bridge/driver_mgr/net/gfx/vm/linux_compat/subsys` 归入阶段 5。
+- 阶段 6 由 `process::init()`（init PID=1）拉起 `manager/loader/host/starter` 四件套与 11 个 daemon，共 15 项、3 个容器（host/core、host/aux1、host/aux2）；`update` 服务账号为 `update`，其余 `root`。
+- 串口实测（verify/serial120.log）：phase 3 → base objects(7) + pci objects(9) → phase 4 → 7 契约 63 条目 → phase 5 → 15 服务/12 自启 → phase 6 → `boot sequence complete`。屏幕 `verify/h120a.png` 显示 acltest / ipctest PASS。
+- 仍未实现：图形环境、系统应用、真实 Ring3 服务执行体（服务目前是对象+状态+容器+登记）。
