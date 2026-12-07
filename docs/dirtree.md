@@ -243,6 +243,10 @@
 │  │  ├─ editor/               🟢 文档编辑器（记事本）
 │  │  ├─ formats/              📦 文档格式库（txt/富文本）
 │  │  └─ config/               ⚙️ 便签与文档配置
+│  ├─ archive/
+│  │  ├─ archive_app/          🟢 压缩与解压界面（文件资源管理器右键调用）
+│  │  ├─ archive.service       🟢 压缩/解压服务（7-Zip 派生，7z/zip/tar/xz）
+│  │  └─ config/               ⚙️ 默认格式、压缩级别、分卷大小
 │  ├─ time/
 │  │  ├─ time_app/             🟢 时间应用主程序（任务栏时钟、地区时间、计时工具）
 │  │  ├─ time_svc.service      🟢 后台校时与时间服务器服务（NTP 客户端/服务端）
