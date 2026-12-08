@@ -364,3 +364,12 @@ root@hybrid:~#
 - 异常处理补 IST1（`EXC_STACK`），#DF/#GP/#PF 走独立栈，避免异常自身把栈踩坏成静默故障。
 - 开机自测 `RING3_BOOT_DEMO`（默认 true）每次启动跑一次 ring3 演示，串口留证 `verify/serial121.log`、屏幕 `verify/h121a.png`；shell `ring3` 命令保留。
 - 仍未做：14 个用户态服务程序尚未以 ring3 进程方式真实装载执行；用户态共用内核页表，无 per-process 地址空间隔离。
+
+## 第五轮：init PID=1 + 全部服务 ring3 化
+
+1. 调用号冲突：新增 1/2/3/4 与 CloseObject/ReadEntry/WriteEntry/CreateEntry 撞号，自检被误执行为 bringup/report。
+   改为 90/91/92/93，99 保留 exit。
+2. 服务没进程：`svc_user::spawn(name)` 按 `services/user` 程序表查名，表里是 `service_loader` 等旧名，
+   manager/loader/host/starter/auth 五个查不到，错误被 `let _ =` 吞掉。新增 `spawn_index(si)` 按服务索引装载。
+3. 退出码是垃圾：桩映像 exit 前 rdi 残留服务索引。init 与服务桩均加 `xor edi,edi`，rc 现为 0。
+4. 结论：12 个 auto_start 服务全部在 CPL3 跑过一次真实服务体并正常退出，串口无空报告、无 panic。

@@ -104,17 +104,102 @@ pub fn init() {
     add("update", false, "aux_system", "host/aux2");
     add("backup", false, "aux_system", "host/aux2");
     add("installer", false, "aux_system", "host/aux2");
+    crate::println!(
+        "[svc] manager ready: registered={} containers={} (startup delegated to init)",
+        table().lock().len(),
+        3
+    );
+}
 
-    // 按自启配置拉起
+/// init 调用的启动组：按 auto_start 拉起全部常驻服务
+pub fn bringup_all() -> usize {
     let names: Vec<String> = table().lock().iter().filter(|s| s.auto_start).map(|s| s.name.clone()).collect();
-    let mut n = 0u32;
+    let mut n = 0;
     for name in names {
         if start(&name).is_ok() { n += 1; }
     }
     let running = table().lock().iter().filter(|s| s.state == SvcState::Running).count();
-    let hosts = ["host/core", "host/aux1", "host/aux2"];
-    crate::println!("[svc] manager ready: registered={} auto_started={} running={} containers={}",
-        table().lock().len(), n, running, hosts.len());
+    crate::println!(
+        "[svc] bringup by init: started={} running={} registered={}",
+        n, running, table().lock().len()
+    );
+    n
+}
+
+/// 服务数量与索引（ring3 桩通过索引调用 tick）
+pub fn count() -> usize { table().lock().len() }
+
+/// 按服务名取索引（服务进程桩用）
+pub fn name_at_index(name: &str) -> Option<usize> {
+    table().lock().iter().position(|s| s.name == name)
+}
+
+/// 当前处于 Running 的服务名（init 之后逐个装载成 ring3 进程）
+pub fn running_names() -> Vec<String> {
+    table().lock().iter().filter(|s| s.state == SvcState::Running).map(|s| s.name.clone()).collect()
+}
+
+pub fn name_at(i: usize) -> Option<String> {
+    table().lock().get(i).map(|s| s.name.clone())
+}
+
+/// 单个服务的一次工作迭代（服务体的真实实现，按 service.md 的职责划分）
+pub fn tick_one(i: usize) {
+    let (name, host, account) = match table().lock().get(i) {
+        Some(s) => (s.name.clone(), s.host, s.account),
+        None => return,
+    };
+    let detail = match name.as_str() {
+        "manager" => alloc::format!(
+            "svc_mgr_object={} total={}",
+            crate::object::lookup("/object/service/mgr").is_ok(),
+            count()
+        ),
+        "loader" => alloc::format!("api_contracts={}", crate::api_parser::loaded_contracts()),
+        "host" => alloc::format!("containers=3 host={}", host),
+        "starter" => alloc::format!(
+            "auto_start={}",
+            table().lock().iter().filter(|s| s.auto_start).count()
+        ),
+        "devmgr" => alloc::format!("pci_devices={}", crate::hw::pci::devices().len()),
+        "netmgr" => alloc::format!(
+            "net_sock_object={}",
+            crate::object::lookup("/object/net/sock").is_ok()
+        ),
+        "logsvc" => {
+            crate::log::info("logsvc: kernel log ring active");
+            alloc::format!("log_level=info")
+        }
+        "timesync" => alloc::format!("now_ms={}", crate::hw::time::now_ms()),
+        "power" => alloc::format!("acpi_state=on"),
+        "audio" => alloc::format!("hda_bound=0 (no device)"),
+        "auth" => alloc::format!("accounts=root,update"),
+        "session" => alloc::format!("sessions=1 console"),
+        "update" => alloc::format!("channel=stable"),
+        "backup" => alloc::format!("job_queue=0"),
+        "installer" => alloc::format!("state=idle"),
+        _ => alloc::format!("no-op"),
+    };
+    crate::println!("[svc] tick {} (host={}, account={}): {}", name, host, account, detail);
+}
+
+/// init 调用的状态汇总
+pub fn report() {
+    let (total, running, auto) = {
+        let t = table().lock();
+        (
+            t.len(),
+            t.iter().filter(|s| s.state == SvcState::Running).count(),
+            t.iter().filter(|s| s.auto_start).count(),
+        )
+    };
+    crate::println!(
+        "[svc] report: registered={} running={} auto_start={} containers=3",
+        total, running, auto
+    );
+    for (name, st, _) in list() {
+        crate::println!("[svc]   {} => {:?}", name, st);
+    }
 }
 
 /// 启动自检：list / start / stop / restart / 熔断

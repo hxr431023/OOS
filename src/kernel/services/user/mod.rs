@@ -29,13 +29,29 @@ pub fn list() -> Vec<(String, &'static str, u32)> {
     table().lock().iter().map(|p| (String::from(p.name), p.entry, p.stack_kb)).collect()
 }
 
-/// 启动一个用户态服务：当前阶段只返回计划（ENOSYS），待 ring3 装载器落地后执行
+/// 按服务索引把服务装载成 ring3 进程：桩映像 -> tick(91) -> exit(99)
+pub fn spawn_index(si: usize) -> Result<(), crate::glue_layer::SysErr> {
+    let name = crate::service::name_at(si).ok_or(crate::glue_layer::SysErr::ENOENT)?;
+    let img = crate::user::service_image(si as u32);
+    let rc = unsafe { crate::user::exec(&img) };
+    crate::println!("[svc-user] {} as ring3 process, exit rc={}", name, rc);
+    Ok(())
+}
+
+/// 以 ring3 进程方式运行一个服务程序：装载桩映像 -> tick -> exit
 pub fn spawn(name: &str) -> Result<(), crate::glue_layer::SysErr> {
-    let t = table().lock();
-    let p = t.iter().find(|p| p.name == name).ok_or(crate::glue_layer::SysErr::ENOENT)?;
-    crate::println!("[svc-user] spawn plan: {} entry={} stack={}KiB (ring3 loader pending)",
-        p.name, p.entry, p.stack_kb);
-    Err(crate::glue_layer::SysErr::EINVAL)
+    let idx = {
+        let t = table().lock();
+        t.iter().position(|p| p.name == name)
+            .ok_or(crate::glue_layer::SysErr::ENOENT)?
+    };
+    let svc_idx = crate::service::name_at_index(name)
+        .ok_or(crate::glue_layer::SysErr::ENOENT)?;
+    let img = crate::user::service_image(svc_idx as u32);
+    crate::println!("[svc-user] spawn {} as ring3 process (slot idx={})", name, idx);
+    let rc = unsafe { crate::user::exec(&img) };
+    crate::println!("[svc-user] {} exited rc={}", name, rc);
+    Ok(())
 }
 
 pub fn init() {

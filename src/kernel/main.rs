@@ -308,9 +308,24 @@ unsafe extern "C" fn _kmain(_uefi_mem_info: *const memory::UefiMemoryMap) {
     // ---- 阶段 6：用户态主程序（init PID=1 拉起服务管理机/容器/触发任务器）----
     process::init();
     scheduler::init();
+    user::init();
+    unsafe { user::prepare_user(); }
     svc_user::init();
     service::init();
     boot::user_ready(service::list().len());
+
+    // init：内核只建进程对象，业务由 ring3 的 init 通过系统调用驱动
+    unsafe { user::run_init(); }
+    // 服务：每个已启动的服务装载成 ring3 进程，运行一次服务体
+    for i in 0..service::count() {
+        let running = service::list().iter().any(|(n, st, _)| {
+            Some(n.as_str()) == service::name_at(i).as_deref() && *st == service::SvcState::Running
+        });
+        if running {
+            let _ = svc_user::spawn_index(i);
+        }
+    }
+    service::report();
 
     println!("=== ALL SUBSYSTEMS INITIALIZED ===");
     boot::finish();
@@ -333,14 +348,7 @@ unsafe extern "C" fn _kmain(_uefi_mem_info: *const memory::UefiMemoryMap) {
         println!("[acltest] {}", if pass { "PASS" } else { "FAIL" });
     }
 
-    // 用户态 (ring3) 基础设施：加载 GDT/TSS/IDT（本阶段不进 ring3）
-    user::init();
-    unsafe { user::prepare_user(); }
-    println!("[user] ring3 ready (run `ring3` in shell to enter ring3)");
-    // 开机自测：进入一次 ring3，跑完一次 int 0x80 再回内核（证明用户态通路可用）
-    if RING3_BOOT_DEMO {
-        unsafe { user::run_user(); }
-    }
+    println!("[user] ring3 ready (init and services ran in CPL3; `ring3` in shell re-enters)");
 
     // 进入交互式串口 shell（真正的操作系统：可敲命令、看响应）
     // 显示层就绪后重新清屏白底，覆盖 VirtualBox 早期残留的洋红背景

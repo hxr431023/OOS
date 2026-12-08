@@ -310,6 +310,13 @@ fn ensure_object(path: &str) -> Option<alloc::sync::Arc<crate::object::KObject>>
     }
 }
 
+static LOADED: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// 已成功装载的契约数量（供服务/诊断查询）
+pub fn loaded_contracts() -> usize {
+    LOADED.load(core::sync::atomic::Ordering::SeqCst)
+}
+
 pub fn load_all() -> LoadStats {
     let mut stats = LoadStats {
         contracts: 0,
@@ -340,6 +347,7 @@ pub fn load_all() -> LoadStats {
             };
             stats.json += 1;
             stats.contracts += 1;
+            LOADED.fetch_add(1, core::sync::atomic::Ordering::SeqCst);
 
             let obj = match ensure_object(&contract.internal_path) {
                 Some(o) => {

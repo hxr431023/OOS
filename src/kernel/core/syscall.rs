@@ -111,6 +111,23 @@ pub extern "C" fn syscall_dispatch(
     _arg5: u64,
 ) -> u64 {
     match num {
+        90 => {
+            // init：拉起启动组（服务管理机/容器/触发任务器/常驻服务）
+            let n = crate::service::bringup_all();
+            crate::println!("[init] bringup request served: {} service(s) started", n);
+            0
+        }
+        91 => {
+            // 服务程序：执行一次服务体（idx 来自 ring3 桩的 edi）
+            crate::service::tick_one(arg1 as usize);
+            0
+        }
+        92 => {
+            // init：状态汇总
+            crate::service::report();
+            0
+        }
+        93 => 0, // yield（当前为运行到退出模型）
         99 => {
             // 用户态(ring3)演示 syscall：证明 int 0x80 从 ring3 进内核执行成功
             let cs = unsafe { crate::user::USER_CS_SEEN };
@@ -119,6 +136,7 @@ pub extern "C" fn syscall_dispatch(
                 cs,
                 cs & 3
             );
+            crate::user::EXIT_CODE.store(arg1 as i64, core::sync::atomic::Ordering::SeqCst);
             crate::user::USER_EXIT_REQUESTED.store(true, core::sync::atomic::Ordering::SeqCst);
             0
         }

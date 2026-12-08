@@ -219,3 +219,50 @@ ACL 复验（屏幕 `verify/h120a.png`）：`contract register acl read=false wr
 
 - 服务仍是内核侧对象/状态/容器/登记，尚未把 `services/user` 的 14 个程序真正以 ring3 进程方式装载执行（下一个自然步骤：`spawn()` 复用本节的用户页 + iretq 通路）。
 - 用户态尚无独立页表（当前复用内核页表并置 U/S），进程隔离要等 per-process PML4。
+
+## 11. init（PID=1）与 15 个服务对象的 ring3 化（第五轮）
+
+### 调用号分配（关键修正）
+用户态新增的四个调用号最初占用 1/2/3/4，与既有对象调用 `CloseObject=1`、`ReadEntry=2`、`WriteEntry=3`、`CreateEntry=4` 直接冲突，导致 syscall 自检在 CreateEntry 与 WriteEntry 之间被执行成"拉起服务 + 打印空报告"。现全部后移至：
+
+| 编号 | 语义 | 调用者 |
+|---|---|---|
+| 90 | bringup：按 auto_start 拉起启动组 | init |
+| 91 | tick：执行第 arg1 个服务的服务体 | 服务桩 |
+| 92 | report：打印服务状态总表 | init |
+| 93 | yield（运行到退出模型下为空操作） | 预留 |
+| 99 | exit：写 EXIT_CODE 并切回内核 | init / 服务桩 |
+
+对象调用 0–6 保持原样，两者不再重叠。
+
+### init 主程序
+`user::run_init()` 用 `process::create_process("init", SystemCore)` 建 PID=1 的进程对象，状态置 Running，打印
+`[init] PID=1 process object created, entering ring3`，随后执行 25 字节用户映像：
+`bringup(90) -> report(92) -> xor edi,edi -> exit(99)`。串口实测 `[init] bringup request served: 12 service(s) started`、
+`[init] ring3 init returned rc=0`。
+
+### 服务进程
+`svc_user::spawn_index(si)` 直接按服务索引取 `service::name_at(si)` 与服务桩映像 `user::service_image(si)`，不再经过
+`services/user` 的程序名表（该表用的是 `service_loader/service_host/trigger_task/auth_svc` 等旧名，按名字查会 ENOENT，
+正是 manager/loader/host/starter/auth 五个服务此前没有进程的原因）。每个桩为 23 字节：
+`tick(91, edi=si) -> xor edi,edi -> exit(99)`，退出码恒为 0。
+
+### 实测（serial122.log / h122a.png）
+12 个 auto_start 服务逐个在 CPL3 执行服务体并正常退出：
+
+- manager `svc_mgr_object=true total=15`
+- loader `api_contracts=4`
+- host `containers=3 host=host/core`
+- starter `auto_start=12`
+- devmgr `pci_devices=9`、netmgr `net_sock_object=true`、logsvc `log_level=info`
+- timesync `now_ms=0`（TSC 未校准）、power `acpi_state=on`、audio `hda_bound=0`
+- auth `accounts=root,update`、session `sessions=1 console`
+
+`[syscall]` 自检恢复为 CreateObject/OpenObject/CreateEntry/WriteEntry/ReadEntry/CloseObject 六步，串口不再出现
+`registered=0` 的空报告。VM 状态 `running`，无 panic。
+
+### 仍与规范有差距（未做）
+- 服务是"运行一次服务体即退出"，不是 service.md 的"常驻进程 + 每服务线程 + 容器内多服务"。
+- 服务进程没有独立 PID 与页表，共用内核页表 + U/S 位，无地址空间隔离。
+- `now_ms=0`：`hw::time::calibrate_tsc()` 未在启动路径调用。
+- 图形环境、系统应用、桌面按用户要求本轮不做。

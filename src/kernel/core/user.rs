@@ -1,6 +1,6 @@
 //! 用户态 (ring3) 基础设施骨架：GDT + TSS + IDT(int 0x80 门) + 进 ring3 切换
 use core::arch::asm;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, Ordering};
 
 unsafe extern "C" { fn user_return_point(); }
 
@@ -10,6 +10,8 @@ pub static mut KERNEL_RET: u64 = 0;
 pub static mut KERNEL_RSP: u64 = 0;
 #[unsafe(no_mangle)]
 pub static USER_EXIT_REQUESTED: AtomicBool = AtomicBool::new(false);
+/// 最近一次用户程序 exit 的返回码
+pub static EXIT_CODE: AtomicI64 = AtomicI64::new(0);
 /// 最近一次 int 0x80 被打断时的代码段选择子（0x1B 表示来自 ring3）
 #[unsafe(no_mangle)]
 pub static mut USER_CS_SEEN: u64 = 0;
@@ -508,6 +510,73 @@ pub unsafe fn prepare_user() {
         stack as u64,
         USER_PROG.len()
     );
+}
+
+/// 用户程序映像池：每次 exec 占用一页，进程之间互不覆盖
+const MAX_IMG: usize = 32;
+#[repr(align(4096))]
+struct ImgPool([u8; 4096 * MAX_IMG]);
+static mut IMG_POOL: ImgPool = ImgPool([0u8; 4096 * MAX_IMG]);
+static mut IMG_SLOT: usize = 0;
+
+/// 装载并运行一段用户映像（ring3），跑完（exit 系统调用）后返回退出码。
+/// 映像最大 4KiB，装载到独立代码页；栈使用独立 4KiB 页。
+pub unsafe fn exec(code: &[u8]) -> i64 {
+    if code.is_empty() || code.len() > 4096 {
+        return -1;
+    }
+    let slot = IMG_SLOT % MAX_IMG;
+    IMG_SLOT = IMG_SLOT.wrapping_add(1);
+    let base = (&raw mut IMG_POOL as *mut u8).add(slot * 4096);
+    core::ptr::write_bytes(base, 0x90, 4096); // NOP 填充
+    core::ptr::copy_nonoverlapping(code.as_ptr(), base, code.len());
+
+    let stack = &raw const USER_STACK as *mut u8;
+    core::ptr::write_bytes(stack, 0, 4096);
+
+    make_user_page(base as u64);
+    make_user_page(stack as u64);
+
+    USER_EXIT_REQUESTED.store(false, Ordering::SeqCst);
+    EXIT_CODE.store(0, Ordering::SeqCst);
+    switch_to_user(stack as u64 + 4096 - 16, base as u64);
+    EXIT_CODE.load(Ordering::SeqCst)
+}
+
+/// init（PID=1）的 ring3 映像：bringup(90) -> report(92) -> exit(99)
+pub fn init_image() -> [u8; 25] {
+    [
+        0xB8, 0x5A, 0x00, 0x00, 0x00, 0xCD, 0x80, // mov eax,90 / int 0x80
+        0xB8, 0x5C, 0x00, 0x00, 0x00, 0xCD, 0x80, // mov eax,92 / int 0x80
+        0x31, 0xFF,                               // xor edi,edi (exit code 0)
+        0xB8, 0x63, 0x00, 0x00, 0x00, 0xCD, 0x80, // mov eax,99 / int 0x80
+        0xEB, 0xFE,                                // jmp $
+    ]
+}
+
+/// 服务程序（ring3 桩）：tick(id) -> exit(0)
+pub fn service_image(id: u32) -> [u8; 23] {
+    let b = id.to_le_bytes();
+    [
+        0xB8, 0x5B, 0x00, 0x00, 0x00, // mov eax,91 (tick)
+        0xBF, b[0], b[1], b[2], b[3], // mov edi,id
+        0xCD, 0x80,                   // int 0x80
+        0x31, 0xFF,                   // xor edi,edi
+        0xB8, 0x63, 0x00, 0x00, 0x00, // mov eax,99 (exit)
+        0xCD, 0x80,                   // int 0x80
+        0xEB, 0xFE,                   // jmp $
+    ]
+}
+
+/// 创建 init 进程对象（PID=1）并进入 ring3 跑启动组
+pub unsafe fn run_init() -> i64 {
+    let p = crate::process::create_process("init", crate::process::ProcCategory::SystemCore);
+    *p.state.lock() = crate::process::ProcState::Running;
+    crate::println!("[init] PID=1 process object created, entering ring3");
+    let img = init_image();
+    let rc = exec(&img);
+    crate::println!("[init] ring3 init returned rc={}", rc);
+    rc
 }
 
 /// 从内核切到 ring3（naked：入口 rsp 即返回地址，桩 ret 可精确回落）
