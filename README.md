@@ -29,13 +29,13 @@ OOS 是一套自研操作系统的**设计规范文档集**，以「对象‑条
 | 对象与格式 | `dllo.md`、`exeo.md`、`tpmeo.md`、`lerf.md`、`tmmf.md` |
 | 兼容层与电源 | `Linux.md`、`power.md` |
 
-共 **64 份**规范文档，全部位于 [`docs/`](docs/)。真实代码位于 [`src/kernel/`](src/kernel/)。
+共 **65 份**规范文档，全部位于 [`docs/`](docs/)。真实代码位于 [`src/kernel/`](src/kernel/)。
 
 ## 仓库结构
 
 ```
 .
-├─ docs/                  64 份设计规范
+├─ docs/                  65 份设计规范
 ├─ src/kernel/            Rust 内核工程（可引导基础内核）
 ├─ LICENSE                MPL 2.0 全文
 ├─ README.md              项目说明
@@ -48,7 +48,7 @@ OOS 是一套自研操作系统的**设计规范文档集**，以「对象‑条
 1. [`docs/os.md`](docs/os.md) — 架构总纲与混合内核三层归属
 2. [`docs/objmgr.md`](docs/objmgr.md) — 全局内核对象管理器
 3. [`docs/.api.md`](docs/.api.md) — 对象条目与接口契约模型
-4. [`docs/kernel.md`](docs/kernel.md)、[`docs/boot.md`](docs/boot.md)、[`docs/crash.md`](docs/crash.md) — 内核镜像、内核扩展文件、启动流程与崩溃提示
+4. [`docs/kernel.md`](docs/kernel.md)、[`docs/boot.md`](docs/boot.md)、[`docs/components.md`](docs/components.md)、[`docs/crash.md`](docs/crash.md) — 内核镜像、内核扩展文件、组件归属清单、启动流程与崩溃提示
 5. [`docs/process.md`](docs/process.md)、[`docs/memory.md`](docs/memory.md)、[`docs/cpu.md`](docs/cpu.md)、[`docs/ipc.md`](docs/ipc.md) — 执行与通信基础
 6. [`docs/fs.md`](docs/fs.md)、[`docs/storage.md`](docs/storage.md)、[`docs/filemgr.md`](docs/filemgr.md) — 存储与文件
 7. [`docs/security.md`](docs/security.md)、[`docs/sandbox.md`](docs/sandbox.md)、[`docs/acl.md`](docs/acl.md)、[`docs/auth.md`](docs/auth.md)、[`docs/account.md`](docs/account.md) — 安全、权限与账户
@@ -76,7 +76,7 @@ OOS 是一套自研操作系统的**设计规范文档集**，以「对象‑条
 
 ## 发行版与许可证
 
-- 本仓库是 **OOS 的官方内核**，也是 **OOS 的官方发行版**：包含 64 份设计规范（`docs/`）与 Rust 基础内核实现（`src/kernel/`）。
+- 本仓库是 **OOS 的官方内核**，也是 **OOS 的官方发行版**：包含 65 份设计规范（`docs/`）与 Rust 基础内核实现（`src/kernel/`）。
 - OOS 是本系统的唯一基础与官方来源。任何以 OOS 为基础构建的操作系统、发行版或衍生系统，均视为 **OOS 发行版**，必须遵循本仓库的 **MPL 2.0** 许可证。
 - 发行版须履行：保留 [`LICENSE`](LICENSE) 与版权声明；对修改过的 OOS 源文件继续以 MPL 2.0 公开并提供获取方式；在发行版说明中注明其基于 OOS 及所对应的版本号（如 v0.1）。
 - 发行版自身新增的代码，**建议开源**；许可证由发行版自行确定，但不得削减、替代或限制本仓库对 OOS 源文件已经授予的权利。
