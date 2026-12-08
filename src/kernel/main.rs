@@ -145,6 +145,9 @@ fn sio_str(s: &str) {
     }
 }
 const SIO_HEX: &[u8; 16] = b"0123456789abcdef";
+
+/// 开机是否演示一次进入 ring3（若该演示导致卡死，先置 false 以恢复正常开机）
+const RING3_BOOT_DEMO: bool = true;
 fn sio_hex64(v: u64) {
     for i in 0..16 {
         let n = ((v >> (60 - i * 4)) & 0xF) as usize;
@@ -334,6 +337,10 @@ unsafe extern "C" fn _kmain(_uefi_mem_info: *const memory::UefiMemoryMap) {
     user::init();
     unsafe { user::prepare_user(); }
     println!("[user] ring3 ready (run `ring3` in shell to enter ring3)");
+    // 开机自测：进入一次 ring3，跑完一次 int 0x80 再回内核（证明用户态通路可用）
+    if RING3_BOOT_DEMO {
+        unsafe { user::run_user(); }
+    }
 
     // 进入交互式串口 shell（真正的操作系统：可敲命令、看响应）
     // 显示层就绪后重新清屏白底，覆盖 VirtualBox 早期残留的洋红背景

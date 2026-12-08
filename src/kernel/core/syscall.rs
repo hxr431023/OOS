@@ -113,7 +113,12 @@ pub extern "C" fn syscall_dispatch(
     match num {
         99 => {
             // 用户态(ring3)演示 syscall：证明 int 0x80 从 ring3 进内核执行成功
-            crate::println!("USER SYSCALL OK (executed in ring0, from ring3)");
+            let cs = unsafe { crate::user::USER_CS_SEEN };
+            crate::println!(
+                "[user] USER SYSCALL OK: syscall#99 handled in ring0, interrupted CS={:#x} (RPL={})",
+                cs,
+                cs & 3
+            );
             crate::user::USER_EXIT_REQUESTED.store(true, core::sync::atomic::Ordering::SeqCst);
             0
         }

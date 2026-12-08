@@ -176,3 +176,46 @@
 ACL 复验（屏幕 `verify/h120a.png`）：`contract register acl read=false write=true`、`contract driver_name acl read=true write=false`、`acltest PASS`。
 
 未实现且已如实标注：图形环境、系统应用；用户态服务仍为登记 + 容器 + 状态机，Ring3 执行体未打通。
+
+
+## §10 用户态（ring3）打通：根因与实现
+
+### 根因（已定位并修复）
+
+`TaskStateSegment` 原用 `#[repr(C)]`：`_res0: u32` 之后接 `rsp0: u64`，Rust 自动插入 4 字节对齐填充，使 `rsp0` 落在偏移 0x08。
+64 位 TSS 的真实布局是 `RSP0` 在 **0x04**（前面只有 4 字节保留），于是 CPU 读到的 `rsp0` / `ist1` 全是错位拼接的垃圾值。
+结果：用户态执行 `int 0x80` 时 CPU 按坏的 `rsp0` 压中断帧 → 压栈即失败 → 连 #DF 都送不出去 → 静默三重故障（VBox 报 `VMENTRY/TRIPLE_FAULT`，RIP 正好停在 `int` 指令上）。
+
+处置：改为 `#[repr(C, packed(4))]`，字段偏移与 SDM 一致（rsp0=0x04、ist1=0x24、iomap_base=0x66），并补了 IST1 专用异常栈给 #DF/#GP/#PF。
+
+### 实现要点
+
+| 项 | 做法 |
+|---|---|
+| 用户映像 | `#[repr(align(4096))]` 独立代码页 + 独立栈页，不再借用内核 `.text`/`.bss` |
+| 用户程序 | 9 字节机器码 `mov eax,99 / int 0x80 / jmp $`，不依赖 Rust 代码生成 |
+| 特权切换 | `switch_to_user` naked：保存内核 rsp 与返回桩，压 `SS/RSP/RFLAGS/CS/RIP` 后 `iretq` |
+| 回内核 | `int 0x80` 入口按 SysV 重排参数调 `syscall_dispatch`；`USER_EXIT_REQUESTED` 置位时恢复 `KERNEL_RSP` 并跳回 |
+| 证据 | `_int80_entry` 把打断时的 CS 存入 `USER_CS_SEEN`，`CS=0x1b`、RPL=3 即证明来自 ring3 |
+| 门 | 0x80 用 0xEE（DPL=3 中断门，走 TSS.rsp0）；#DF/#GP/#PF 用 IST1 专用栈 |
+
+### 实测（verify/serial121.log）
+
+```
+[boot] phase 3 microkernel
+[boot] phase 4 kernel-base
+[boot] phase 5 kernel-ext
+[boot] phase 6 user-init
+[user] ring3 ready (run `ring3` in shell to enter ring3)
+[user] enter ring3: rip=0x6f6000 rsp=0x6f2ff0
+[user] USER SYSCALL OK: syscall#99 handled in ring0, interrupted CS=0x1b (RPL=3)
+[user] back to ring0 (ring3 exited via int 0x80)
+```
+
+`CS=0x1b` 的低两位为 3，说明确实是从 CPL3 触发的中断；返回后内核继续正常跑完启动流程并进 shell。
+开机自测由 `main.rs` 的 `RING3_BOOT_DEMO` 控制（默认 true），shell 仍保留 `ring3` 命令可随时再进一次。
+
+### 仍未做
+
+- 服务仍是内核侧对象/状态/容器/登记，尚未把 `services/user` 的 14 个程序真正以 ring3 进程方式装载执行（下一个自然步骤：`spawn()` 复用本节的用户页 + iretq 通路）。
+- 用户态尚无独立页表（当前复用内核页表并置 U/S），进程隔离要等 per-process PML4。

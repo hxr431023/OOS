@@ -354,3 +354,13 @@ root@hybrid:~#
 - 阶段 6 由 `process::init()`（init PID=1）拉起 `manager/loader/host/starter` 四件套与 11 个 daemon，共 15 项、3 个容器（host/core、host/aux1、host/aux2）；`update` 服务账号为 `update`，其余 `root`。
 - 串口实测（verify/serial120.log）：phase 3 → base objects(7) + pci objects(9) → phase 4 → 7 契约 63 条目 → phase 5 → 15 服务/12 自启 → phase 6 → `boot sequence complete`。屏幕 `verify/h120a.png` 显示 acltest / ipctest PASS。
 - 仍未实现：图形环境、系统应用、真实 Ring3 服务执行体（服务目前是对象+状态+容器+登记）。
+
+
+### 用户态（ring3）打通（第四轮）
+
+- 根因：`TaskStateSegment` 用 `#[repr(C)]` 导致 `rsp0` 偏移 0x08（真实应为 0x04），CPU 读到错位的 `rsp0/ist1`，用户态 `int 0x80` 压栈失败 → 静默三重故障。改为 `#[repr(C, packed(4))]` 后立即打通。
+- 用户映像改为独立 4K 代码页 + 独立 4K 栈页（`#[repr(align(4096))]`），程序为 9 字节机器码 `mov eax,99 / int 0x80 / jmp $`，不再借用内核 `.text`。
+- `_int80_entry` 记录被打断的 CS 到 `USER_CS_SEEN`，实测 `CS=0x1b`、RPL=3，证明来自 ring3；`int 0x80` 返回后经 `KERNEL_RSP/KERNEL_RET` 精确回内核。
+- 异常处理补 IST1（`EXC_STACK`），#DF/#GP/#PF 走独立栈，避免异常自身把栈踩坏成静默故障。
+- 开机自测 `RING3_BOOT_DEMO`（默认 true）每次启动跑一次 ring3 演示，串口留证 `verify/serial121.log`、屏幕 `verify/h121a.png`；shell `ring3` 命令保留。
+- 仍未做：14 个用户态服务程序尚未以 ring3 进程方式真实装载执行；用户态共用内核页表，无 per-process 地址空间隔离。

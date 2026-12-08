@@ -10,6 +10,9 @@ pub static mut KERNEL_RET: u64 = 0;
 pub static mut KERNEL_RSP: u64 = 0;
 #[unsafe(no_mangle)]
 pub static USER_EXIT_REQUESTED: AtomicBool = AtomicBool::new(false);
+/// 最近一次 int 0x80 被打断时的代码段选择子（0x1B 表示来自 ring3）
+#[unsafe(no_mangle)]
+pub static mut USER_CS_SEEN: u64 = 0;
 
 // ---- GDT 布局（64 位）----
 const KCODE: u16 = 0x08;
@@ -28,7 +31,10 @@ static mut GDT: [u64; 7] = [
     0, // TSS high
 ];
 
-#[repr(C)]
+// 64 位 TSS 的真实布局：RSP0 在偏移 0x04（前面只有 4 字节保留），
+// 因此必须按 4 字节打包，否则 Rust 会插入 4 字节对齐填充，
+// CPU 读到的 rsp0/ist 全是错位的值 —— 这正是 ring3 中断静默三重故障的根因。
+#[repr(C, packed(4))]
 struct TaskStateSegment {
     _res0: u32,
     rsp0: u64,
@@ -83,6 +89,10 @@ struct IdtEntry {
     _zero: u32,
 }
 
+#[repr(align(16))]
+struct ExcStack([u8; 8192]);
+static mut EXC_STACK: ExcStack = ExcStack([0u8; 8192]);
+
 static mut IDT: [IdtEntry; 256] = [IdtEntry {
     base_lo: 0,
     sel: 0,
@@ -98,6 +108,11 @@ unsafe extern "C" {
     fn _exc_ud();
     fn _exc_gp();
     fn _exc_pf();
+    fn _exc_df();
+    fn _exc_np();
+    fn _exc_ss();
+    fn _exc_ac();
+    fn _exc_cp();
 }
 
 /// 异常转储（打印异常号/错误码/RIP/CR2，然后停）
@@ -116,6 +131,13 @@ pub extern "C" fn exc_dump(frame: *const u64) {
             rip,
             cr2
         );
+    }
+}
+
+fn set_idt_gate_ist(vec: usize, offset: u64, sel: u16, flags: u8, ist: u8) {
+    unsafe {
+        set_idt_gate(vec, offset, sel, flags);
+        IDT[vec].ist = ist;
     }
 }
 
@@ -158,6 +180,7 @@ fn setup_tss() {
             static kernel_stack_top: u8;
         }
         TSS.rsp0 = &raw const kernel_stack_top as u64;
+        TSS.ist1 = (&raw const EXC_STACK as *const u8 as u64) + 8192 - 16;
         TSS.iomap_base = 0xFFFF;
 
         let base = &raw const TSS as u64;
@@ -182,8 +205,13 @@ fn load_idt() {
         set_idt_gate(0x80, _int80_entry as u64, KCODE, 0xEE);
         // 异常门（DPL=0，供 ring3 出错时定位，避免 triple fault 无声冻结）
         set_idt_gate(0x06, _exc_ud as u64, KCODE, 0x8E); // #UD
-        set_idt_gate(0x0D, _exc_gp as u64, KCODE, 0x8E); // #GP
-        set_idt_gate(0x0E, _exc_pf as u64, KCODE, 0x8E); // #PF
+        set_idt_gate_ist(0x0D, _exc_gp as u64, KCODE, 0x8E, 1); // #GP
+        set_idt_gate_ist(0x0E, _exc_pf as u64, KCODE, 0x8E, 1); // #PF
+        set_idt_gate_ist(0x08, _exc_df as u64, KCODE, 0x8E, 1); // #DF
+        set_idt_gate(0x0B, _exc_np as u64, KCODE, 0x8E); // #NP
+        set_idt_gate(0x0C, _exc_ss as u64, KCODE, 0x8E); // #SS
+        set_idt_gate(0x11, _exc_ac as u64, KCODE, 0x8E); // #AC
+        set_idt_gate(0x15, _exc_cp as u64, KCODE, 0x8E); // #CP
         let base = core::ptr::addr_of!(IDT) as u64;
         let limit = (core::mem::size_of::<IdtEntry>() * 256 - 1) as u16;
         let idtr = DescriptorPointer { limit, base };
@@ -214,7 +242,30 @@ pub fn init() {
         off6,
         _exc_ud as u64
     );
-    crate::println!("user-mode infra: GDT + TSS + IDT ready");
+    // 读回 GDTR/IDTR/TR，确认加载真的生效（而非只写了内存里的表）
+    unsafe {
+        let mut ib = [0u8; 10];
+        asm!("sidt [{}]", in(reg) ib.as_mut_ptr(), options(nostack));
+        let mut gb = [0u8; 10];
+        asm!("sgdt [{}]", in(reg) gb.as_mut_ptr(), options(nostack));
+        let il = u16::from_le_bytes([ib[0], ib[1]]);
+        let iba = u64::from_le_bytes([ib[2], ib[3], ib[4], ib[5], ib[6], ib[7], ib[8], ib[9]]);
+        let gl = u16::from_le_bytes([gb[0], gb[1]]);
+        let gba = u64::from_le_bytes([gb[2], gb[3], gb[4], gb[5], gb[6], gb[7], gb[8], gb[9]]);
+        let tr: u16;
+        asm!("str {0:x}", out(reg) tr, options(nostack));
+        crate::println!(
+            "IDTR base={:#x} limit={} (want {:#x}/4095) | GDTR base={:#x} limit={} (want {:#x}/55) | TR={:#x} | GDT[5]={:#x} GDT[6]={:#x}",
+            iba, il, &raw const IDT as u64,
+            gba, gl, &raw const GDT as u64,
+            tr, GDT[5], GDT[6]
+        );
+    }
+    crate::println!(
+        "user-mode infra: GDT + TSS + IDT ready (TSS.rsp0={:#x}, IST1={:#x})",
+        unsafe { TSS.rsp0 },
+        unsafe { TSS.ist1 }
+    );
 }
 
 /// 打印用户态基础设施关键地址（shell `diag` 命令触发，便于连接后捕获）
@@ -233,8 +284,8 @@ pub unsafe fn dump_user_diag() {
         ustack
     );
     crate::println!(
-        "user_demo={:#x}  _int80_entry={:#x}",
-        user_demo as u64,
+        "user_code={:#x}  _int80_entry={:#x}",
+        &raw const USER_CODE as u64,
         _int80_entry as u64
     );
     crate::println!(
@@ -289,6 +340,10 @@ user_return_point:
         push r10
         push r8
         push r9
+        push rax
+        mov rax, [rsp + 80]    // 8 个 push + RIP 之后是 CS；再算上本次 push 共 80
+        mov [rip + USER_CS_SEEN], rax
+        pop rax
         mov r9, r8
         mov r8, r10
         mov rcx, rdx
@@ -336,6 +391,46 @@ user_return_point:
         out dx, al
         push 14
         jmp exc_common
+    .global _exc_df
+    _exc_df:
+        cli
+        mov dx, 0x3F8
+        mov al, 'D'
+        out dx, al
+        push 8
+        jmp exc_common
+    .global _exc_np
+    _exc_np:
+        cli
+        mov dx, 0x3F8
+        mov al, 'N'
+        out dx, al
+        push 11
+        jmp exc_common
+    .global _exc_ss
+    _exc_ss:
+        cli
+        mov dx, 0x3F8
+        mov al, 'S'
+        out dx, al
+        push 12
+        jmp exc_common
+    .global _exc_ac
+    _exc_ac:
+        cli
+        mov dx, 0x3F8
+        mov al, 'A'
+        out dx, al
+        push 17
+        jmp exc_common
+    .global _exc_cp
+    _exc_cp:
+        cli
+        mov dx, 0x3F8
+        mov al, 'C'
+        out dx, al
+        push 21
+        jmp exc_common
 
     exc_common:
         PUSHALL
@@ -348,25 +443,23 @@ user_return_point:
     "#
 );
 
-/// 用户态演示代码（运行在 ring3）：调用 syscall #0 然后死循环
-#[unsafe(no_mangle)]
-#[inline(never)]
-pub unsafe extern "C" fn user_demo() {
-    unsafe {
-        // 真实 ring3 系统调用：eax=99 触发内核分发，随后由 int80 返回内核
-        asm!(
-            "mov eax, 99",
-            "xor edi, edi",
-            "xor esi, esi",
-            "xor edx, edx",
-            "xor r10d, r10d",
-            "xor r8d, r8d",
-            "int 0x80",
-            "ud2",
-            options(nomem, nostack)
-        );
-    }
-}
+/// 独立用户代码页（4K 对齐，避免与内核代码共用页）
+#[repr(align(4096))]
+struct UserCodePage([u8; 4096]);
+static mut USER_CODE: UserCodePage = UserCodePage([0u8; 4096]);
+
+/// 独立用户栈页（4K 对齐）
+#[repr(align(4096))]
+struct UserStackPage([u8; 4096]);
+static mut USER_STACK: UserStackPage = UserStackPage([0u8; 4096]);
+
+/// 用户态程序字节码（手写机器码，运行在 ring3）：
+///   mov eax, 99  / int 0x80 / jmp $
+const USER_PROG: [u8; 9] = [
+    0xB8, 0x63, 0x00, 0x00, 0x00, // mov eax, 99
+    0xCD, 0x80,                   // int 0x80
+    0xEB, 0xFE,                   // jmp $
+];
 
 /// 把某地址所在页（含上级表项）置 U/S+RW，兼容 1GB/2MB/4KB 映射
 pub unsafe fn make_user_page(addr: u64) {
@@ -404,12 +497,17 @@ pub unsafe fn make_user_page(addr: u64) {
 
 /// 准备用户态：给用户代码页和用户栈页设 U/S
 pub unsafe fn prepare_user() {
-    make_user_page(user_demo as u64);
-    unsafe extern "C" {
-        static user_stack_top: u8;
-    }
-    make_user_page(&raw const user_stack_top as u64);
-    crate::println!("user pages set to U/S (ring3 accessible)");
+    let code = &raw const USER_CODE as *mut u8;
+    let stack = &raw const USER_STACK as *mut u8;
+    core::ptr::copy_nonoverlapping(USER_PROG.as_ptr(), code, USER_PROG.len());
+    make_user_page(code as u64);
+    make_user_page(stack as u64);
+    crate::println!(
+        "user pages set to U/S: code={:#x} stack={:#x} bytes={}",
+        code as u64,
+        stack as u64,
+        USER_PROG.len()
+    );
 }
 
 /// 从内核切到 ring3（naked：入口 rsp 即返回地址，桩 ret 可精确回落）
@@ -431,9 +529,12 @@ pub unsafe extern "C" fn switch_to_user(stack: u64, rip: u64) {
 
 /// 进入 ring3 执行一次演示程序
 pub unsafe fn run_user() {
-    unsafe extern "C" { static user_stack_top: u8; }
     USER_EXIT_REQUESTED.store(false, Ordering::SeqCst);
-    switch_to_user(&raw const user_stack_top as u64, user_demo as u64);
+    let code = (&raw const USER_CODE as *const u8) as u64;
+    let stack_top = (&raw const USER_STACK as *const u8) as u64 + 4096 - 16;
+    crate::println!("[user] enter ring3: rip={:#x} rsp={:#x}", code, stack_top);
+    switch_to_user(stack_top, code);
+    crate::println!("[user] back to ring0 (ring3 exited via int 0x80)");
 }
 
 // 用户栈（ring3）
