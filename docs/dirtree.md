@@ -141,6 +141,9 @@
 │  └─ config/               ⚙️ 安全全局配置
 ├─ network/
 │  ├─ net_daemon/           🟢 网络管理后台守护进程
+│  ├─ wss.service           🟢 WSS 服务（加密 WebSocket，事件推送；默认关闭）
+│  ├─ https.service         🟢 HTTPS 服务（TLS 终结、静态/API 服务；默认关闭）
+│  ├─ certs/                🔒 站点证书与私钥（仅 update 与 HTTPS 服务可读）
 │  ├─ diag_tools/           🟢 ping、路由、抓包等网络诊断工具
 │  ├─ dns_proxy/            🟢 DNS代理服务程序
 │  └─ config/               ⚙️ IP、DNS全局配置模板
@@ -216,6 +219,8 @@
 │  │  └─ config/               ⚙️ 地图与定位配置
 │  ├─ img/
 │  │  ├─ img_app/              🟢 截屏与图片应用主程序
+│  │  ├─ img.service           🟢 图片服务（打开/绘制/保存，按需装进调用方）
+│  │  ├─ shot.service          🟢 截图服务（按窗口 UID/区域抓取、标注）
 │  │  ├─ screenshot/           🟢 截图组件（全屏/区域/窗口）
 │  │  ├─ filters/              📦 图片滤镜/处理库
 │  │  └─ config/               ⚙️ 截屏与图片配置
@@ -228,6 +233,7 @@
 │  │  ├─ rec_app/              🟢 录音与音乐应用主程序
 │  │  ├─ music_player/         🟢 音乐播放器
 │  │  ├─ music_editor/         🟢 音乐编辑器
+│  │  ├─ codec.service         🟢 音频编解码服务（打开/转换/保存）
 │  │  ├─ asr_engine/           🟢 语音识别引擎（加载模型推理）
 │  │  ├─ asr_model/            📦 1.5B 语音识别模型
 │  │  ├─ codecs/               📦 音乐解码库（随应用卸载一并卸载）
@@ -235,6 +241,7 @@
 │  ├─ video/
 │  │  ├─ video_app/            🟢 电影与视频应用主程序
 │  │  ├─ player/               🟢 视频播放器
+│  │  ├─ video.service         🟢 视频服务（打开/解码/按窗口 UID 送帧）
 │  │  ├─ codecs/               📦 视频解码库（随应用卸载一并卸载，全格式）
 │  │  └─ config/               ⚙️ 电影与视频配置
 │  ├─ note/
@@ -243,6 +250,11 @@
 │  │  ├─ editor/               🟢 文档编辑器（记事本）
 │  │  ├─ formats/              📦 文档格式库（txt/富文本）
 │  │  └─ config/               ⚙️ 便签与文档配置
+│  ├─ ai/
+│  │  ├─ ai_app/               🟢 AI 应用主程序
+│  │  ├─ gpu_ai.service        🟢 GPU AI 服务（模型加载、推理排队、显存配额）
+│  │  ├─ models/               📦 本地模型文件
+│  │  └─ config/               ⚙️ 推理参数与显存上限
 │  ├─ archive/
 │  │  ├─ archive_app/          🟢 压缩与解压界面（文件资源管理器右键调用）
 │  │  ├─ archive.service       🟢 压缩/解压服务（7-Zip 派生，7z/zip/tar/xz）
